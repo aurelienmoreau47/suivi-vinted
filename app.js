@@ -30,7 +30,7 @@ function lireCle() {
   }
   return lire(K_CLE, null);
 }
-const CLE = lireCle();
+let CLE = lireCle();
 const ET = Object.assign({ articles: {}, file: [], synchro: 0 }, lire(K_ETAT, {}));
 const sauver = () => ecrire(K_ETAT, ET);
 const V = { enCours: false, horsLigne: false, erreur: null, feuille: null, taille: '', dernierAjout: [] };
@@ -103,6 +103,7 @@ async function synchro() {
     const r = await fetch(URL_SCRIPT, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ k: CLE, action: 'envoyer', ops: envoi }), signal: ctl.signal });
     clearTimeout(t);
     const o = await r.json();
+    V.cleRefusee = o.erreur === 'cle';
     if (!o.ok) throw new Error(o.erreur === 'cle' ? 'Lien refusé par le Sheet : rouvre ton lien d’installation.' : (o.erreur || 'réponse inattendue'));
     const recus = new Set(o.recus || []);
     ET.file = ET.file.filter(x => !recus.has(x.op));
@@ -140,7 +141,7 @@ function expliquerSync() {
   const n = ET.file.length;
   let t;
   if (!URL_SCRIPT) t = 'Version d’essai : les articles restent dans ce téléphone, rien ne part dans un Google Sheet.';
-  else if (!CLE) t = 'Ouvre une fois ton lien d’installation (celui qui finit par ?k=…) pour relier l’appli à ton Google Sheet.';
+  else if (!CLE || V.cleRefusee) return ouvrirFeuille('cle');
   else if (V.erreur) t = V.erreur;
   else if (n) t = (V.horsLigne ? 'Pas de réseau : ' : '') + pluriel(n, 'changement') + ' gardé' + (n > 1 ? 's' : '') + ' dans le téléphone, envoi automatique dès que ça capte.';
   else t = 'Tout est dans le Google Sheet' + (ET.synchro ? ' (dernier envoi à ' + new Date(ET.synchro).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + ')' : '') + '.';
@@ -185,11 +186,12 @@ function ecranAccueil() {
   const multMoy = moyenne(duMois.map(a => calc(a).mult).filter(x => x != null));
   const premier = l.map(a => a.achete).filter(Boolean).sort()[0];
 
-  if (!l.length) return '<div class="card vide"><p><b>Aucun article pour l’instant.</b></p><p>Chez Noz, appuie sur « Ajouter » : le nom, la taille et le prix payé suffisent.</p><button class="btn acc" data-go="#ajout">Ajouter un premier article</button></div>';
+  const relier = URL_SCRIPT && (!CLE || V.cleRefusee) ? '<div class="card"><b>' + (V.cleRefusee ? 'Lien refusé par ton Google Sheet.' : 'Appli pas encore reliée à ton Google Sheet.') + '</b><p class="sub" style="margin:4px 0 10px">Colle une fois ton lien d’installation (celui qui finit par ?k=…).</p><button class="btn acc" data-cle>Coller mon lien</button></div>' : '';
+  if (!l.length) return relier + '<div class="card vide"><p><b>Aucun article pour l’instant.</b></p><p>Chez Noz, appuie sur « Ajouter » : le nom, la taille et le prix payé suffisent.</p><button class="btn acc" data-go="#ajout">Ajouter un premier article</button></div>';
 
   const tuile = s => '<button class="tile' + ((s === 'envoyer' || s === 'poster') && par[s].length ? ' chaud' : '') + '" data-go="#liste/' + s + '">'
     + '<span class="n">' + par[s].length + '</span><span class="l"><span class="dot" style="background:' + couleur(s) + '"></span>' + NOMS[s] + '</span></button>';
-  return '<div class="grid5">' + ETAPES.map(tuile).join('')
+  return relier + '<div class="grid5">' + ETAPES.map(tuile).join('')
     + '<button class="tile tous" data-go="#liste/tous"><span class="n">' + l.length + '</span><span class="l">Tous les articles</span></button></div>'
     + (alertes.length ? '<button class="alerte" data-go="#liste/alerte">⚠<span>' + pluriel(alertes.length, 'article') + ' en ligne depuis plus de ' + JOURS_ALERTE + ' jours</span>›</button>' : '')
     + '<div class="card"><div class="k-l">Plus-value de ' + MOIS[new Date().getMonth()] + '</div>'
@@ -369,6 +371,10 @@ function rendreFeuille() {
       + ETAPES.slice(0, ETAPES.indexOf(a.statut) + 1).map(s => champDate(DATE_DE[s], QUAND[DATE_DE[s]] + ' le', a[DATE_DE[s]])).join('')
       + '<label class="f">Note<input name="note" value="' + esc(a.note) + '" placeholder="taché au col, retouché…"></label>'
       + '<div class="err" id="err-f" hidden></div><button class="btn">Enregistrer</button><button type="button" class="btn lien" data-fermer>Annuler</button></form>';
+  } else if (F.type === 'cle') {
+    h = '<h3>Relier l’appli à ton Google Sheet</h3><form id="f-feuille" autocomplete="off">'
+      + '<label class="f">Lien d’installation <small>appui long dans le champ, puis Coller</small><input name="lien" placeholder="https://…?k=…"></label>'
+      + '<div class="err" id="err-f" hidden></div><button class="btn acc">Relier</button><button type="button" class="btn lien" data-fermer>Annuler</button></form>';
   } else if (F.type === 'suppr') {
     h = '<h3>Supprimer « ' + esc(a.nom) + ' » ?</h3><p>À utiliser pour une erreur de saisie. L’article disparaît de l’appli et reste noté « Supprimé » dans le Google Sheet.</p>'
       + '<form id="f-feuille"><button class="btn" style="background:var(--bad-ink)">Supprimer</button><button type="button" class="btn lien" data-fermer>Annuler</button></form>';
@@ -393,6 +399,14 @@ function validerFeuille(F, f) {
   const a = ET.articles[F.id], err = $('#err-f');
   const prix = (nom, oblig) => { if (!f[nom]) return a[nom]; const n = nombre(f[nom].value); if ((oblig && n == null) || (n != null && isNaN(n))) throw new Error(nom); return n; };
   const nomsChamps = { prixVise: 'le prix visé', prixVendu: 'le prix de vente', prixPaye: 'le prix payé', frais: 'les frais' };
+  if (F.type === 'cle') {
+    const v = f.lien.value.trim(), m = v.match(/[?&]k=([A-Za-z0-9_-]{6,})/) || v.match(/^([A-Za-z0-9_-]{16,})$/);
+    if (!m) { err.textContent = 'Je ne trouve pas la clé : colle le lien en entier, celui qui finit par ?k= suivi de lettres et de chiffres.'; err.hidden = false; return; }
+    CLE = m[1]; ecrire(K_CLE, CLE);
+    toast('Appli reliée, envoi en cours…');
+    fermerFeuille(); synchro();
+    return;
+  }
   try {
     if (F.type === 'poster') {
       changer(a.id, { marque: f.marque.value.trim(), prixVise: prix('prixVise'), poste: f.poste.value || aujourdhui(), statut: 'ligne' }, 'mis en ligne');
@@ -440,6 +454,7 @@ document.addEventListener('click', ev => {
   else if (d.arriere) etapeArriere(d.arriere);
   else if (d.modif) ouvrirFeuille('modif', d.modif);
   else if (d.suppr) ouvrirFeuille('suppr', d.suppr);
+  else if (d.cle !== undefined) ouvrirFeuille('cle');
   else if (d.fermer !== undefined) fermerFeuille();
   else if (b.id === 'retour') history.length > 1 ? history.back() : aller('#liste');
   else if (b.id === 'sync') expliquerSync();
