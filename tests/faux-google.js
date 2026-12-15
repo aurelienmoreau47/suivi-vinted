@@ -57,8 +57,30 @@ function formatDate(d, tz, f) {
     .replace('HH', pad(d.getHours())).replace('mm', pad(d.getMinutes())).replace('\u0001', 'h');
 }
 
+// Faux Drive : dossiers et fichiers en mémoire
+function creerDrive() {
+  let n = 0;
+  const dossiers = new Map(), fichiers = new Map();
+  const nouvelId = p => p + 'x' + String(++n).padStart(12, '0');
+  const iter = l => { let i = 0; return { hasNext: () => i < l.length, next: () => l[i++] }; };
+  const dossier = nom => {
+    const d = { id: nouvelId('D'), nom, corbeille: false, getId() { return this.id; }, isTrashed() { return this.corbeille; }, getName() { return this.nom; },
+      createFile(blob) { const f = { id: nouvelId('F'), nom: blob.nom, octets: blob.octets, parent: d, getId() { return this.id; }, getName() { return this.nom; }, getParents: () => iter([d]), getBlob() { return { getBytes: () => f.octets }; } }; fichiers.set(f.id, f); return f; } };
+    dossiers.set(d.id, d); return d;
+  };
+  const DriveApp = {
+    createFolder: nom => dossier(nom),
+    getFolderById: id => { if (!dossiers.has(id)) throw new Error('introuvable'); return dossiers.get(id); },
+    getFileById: id => { if (!fichiers.has(id)) throw new Error('introuvable'); return fichiers.get(id); },
+    // fichier hors du dossier des photos, pour vérifier qu'il n'est jamais renvoyé
+    _fichierAilleurs: () => dossier('Autre').createFile({ nom: 'secret.jpg', octets: [1, 2, 3] })
+  };
+  return { DriveApp, dossiers, fichiers };
+}
+
 function creerGoogle(fichierScript) {
   const classeur = new Classeur();
+  const drive = creerDrive();
   const props = {};
   const journalLogs = [];
   const ctx = {
@@ -66,7 +88,13 @@ function creerGoogle(fichierScript) {
     LockService: { getScriptLock: () => ({ waitLock() { }, releaseLock() { }, tryLock() { return true; } }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); } }) },
     ContentService: { createTextOutput: s => ({ s, setMimeType() { return this; }, getContent() { return this.s; } }), MimeType: { JSON: 'application/json' } },
-    Utilities: { getUuid: () => crypto.randomUUID(), formatDate },
+    Utilities: {
+      getUuid: () => crypto.randomUUID(), formatDate,
+      base64Decode: t => [...Buffer.from(t, 'base64')].map(x => x > 127 ? x - 256 : x),
+      base64Encode: o => Buffer.from(o.map(x => x & 255)).toString('base64'),
+      newBlob: (octets, type, nom) => ({ octets, type, nom })
+    },
+    DriveApp: drive.DriveApp,
     Session: { getScriptTimeZone: () => 'Europe/Paris' },
     Logger: { log: (...a) => journalLogs.push(a.join(' ')) },
     console
@@ -75,7 +103,7 @@ function creerGoogle(fichierScript) {
   classeur.D = vm.runInContext('Date', ctx);
   vm.runInContext(fs.readFileSync(fichierScript || path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8'), ctx, { filename: 'Code.gs' });
   const appel = corps => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(corps) } }).getContent());
-  return { ctx, classeur, props, logs: journalLogs, appel };
+  return { ctx, classeur, props, logs: journalLogs, appel, drive };
 }
 
 module.exports = { creerGoogle, valeurGoogle };

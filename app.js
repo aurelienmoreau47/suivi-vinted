@@ -15,6 +15,21 @@ const BOUTON = { poster: 'Je l’ai mis en ligne', ligne: 'Vendu !', envoyer: 'C
 const VENDUS = ['envoyer', 'envoye', 'termine'];
 const TAILLES = ['XS', 'S', 'M', 'L', 'XL'];
 const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+const MOIS_COURT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+// Une icône par étape : étiquette, cintre, colis, camion, porte-monnaie
+const svg = d => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
+const ICONES = {
+  poster: svg('<path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>'),
+  ligne: svg('<path d="M12 7a2 2 0 1 0-2-2"/><path d="M12 7v1.5L2.8 15.2A1.5 1.5 0 0 0 3.7 18h16.6a1.5 1.5 0 0 0 .9-2.8L12 8.5"/>'),
+  envoyer: svg('<path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8M7.5 5.5l9 5"/>'),
+  envoye: svg('<path d="M1 6h13v10H1zM14 10h4l3 3v3h-7z"/><circle cx="5.5" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/>'),
+  termine: svg('<path d="M19 7V5a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-4a2 2 0 0 0 0 4h4v2a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V6"/>')
+};
+const ICONE_PHOTO = svg('<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>');
+const icone = (s, taille) => '<span class="ico" style="background:color-mix(in srgb,' + couleur(s) + ' 16%,transparent);color:' + couleur(s) + (taille ? ';width:' + taille + 'px;height:' + taille + 'px' : '') + '">' + ICONES[s] + '</span>';
+// Couleur de la pastille de marque : toujours la même pour une marque donnée
+const TEINTES = ['#2A6A9E', '#7B4FA0', '#B4521E', '#2F7A4B', '#A03A5A', '#5F6E1F', '#3B5BA9', '#8A6A2B', '#1F7A7A', '#9E3B2F'];
+const teinte = m => { let h = 0; for (const c of m.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0; return TEINTES[h % TEINTES.length]; };
 
 // ---------- stockage du téléphone
 const lire = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
@@ -31,7 +46,7 @@ function lireCle() {
   return lire(K_CLE, null);
 }
 let CLE = lireCle();
-const ET = Object.assign({ articles: {}, file: [], synchro: 0 }, lire(K_ETAT, {}));
+const ET = Object.assign({ articles: {}, file: [], photos: [], synchro: 0 }, lire(K_ETAT, {})); // photos : articles dont la photo attend d'être envoyée
 const sauver = () => ecrire(K_ETAT, ET);
 const V = { enCours: false, horsLigne: false, erreur: null, feuille: null, taille: '', dernierAjout: [] };
 
@@ -94,17 +109,28 @@ function changer(id, ch, quoi) { return enregistrer(Object.assign({}, ET.article
 
 let minuterie = null;
 async function synchro() {
-  if (!URL_SCRIPT || !CLE || V.enCours) { rendreSync(); return; }
+  if (V.enCours) { V.aRefaire = true; rendreSync(); return; } // un changement arrivé pendant l'envoi part juste après
+  if (!URL_SCRIPT || !CLE) { rendreSync(); return; }
+  V.aRefaire = false;
   V.enCours = true; rendreSync();
-  const envoi = ET.file.slice(0, 40);
   let encore = false;
   try {
-    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 25000);
-    const r = await fetch(URL_SCRIPT, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ k: CLE, action: 'envoyer', ops: envoi }), signal: ctl.signal });
-    clearTimeout(t);
-    const o = await r.json();
-    V.cleRefusee = o.erreur === 'cle';
-    if (!o.ok) throw new Error(o.erreur === 'cle' ? 'Lien refusé par le Sheet : rouvre ton lien d’installation.' : (o.erreur || 'réponse inattendue'));
+    // Photos d'abord (3 au plus par tour) : chacune devient ensuite un changement « photo » de l'article
+    let photosParties = 0;
+    for (const id of ET.photos.slice(0, 3)) {
+      const a = ET.articles[id], p = await photoLire(id).catch(() => null);
+      if (!a || !p || a.statut === 'supprime') { ET.photos = ET.photos.filter(x => x !== id); sauver(); continue; }
+      const o = await appeler({ k: CLE, action: 'photo', id, nom: a.nom, image: p.img });
+      if (!o.photo) throw new Error('Photos pas encore reçues par le Sheet : son programme doit être mis à jour.'); // ancien programme : la photo reste en attente
+      await photoEcrire(id, Object.assign(p, { drive: o.photo }));
+      ET.photos = ET.photos.filter(x => x !== id);
+      const b = Object.assign({}, ET.articles[id], { photo: o.photo, modifie: Date.now() });
+      ET.articles[id] = b;
+      ET.file.push({ op: nouvelId('o'), quoi: 'photo', a: JSON.parse(JSON.stringify(b)) });
+      sauver(); photosParties++;
+    }
+    const envoi = ET.file.slice(0, 40);
+    const o = await appeler({ k: CLE, action: 'envoyer', ops: envoi });
     const recus = new Set(o.recus || []);
     ET.file = ET.file.filter(x => !recus.has(x.op));
     // Le Sheet fait foi, sauf pour les articles qui ont encore un changement à envoyer
@@ -115,7 +141,7 @@ async function synchro() {
     ET.articles = neuf; ET.synchro = Date.now();
     V.horsLigne = false; V.erreur = null;
     sauver();
-    encore = ET.file.length > 0 && recus.size > 0;
+    encore = (ET.file.length > 0 && recus.size > 0) || (ET.photos.length > 0 && photosParties > 0);
   } catch (e) {
     V.horsLigne = !navigator.onLine || e.name === 'AbortError' || e instanceof TypeError;
     V.erreur = V.horsLigne ? null : String(e.message || e);
@@ -123,30 +149,127 @@ async function synchro() {
   V.enCours = false;
   rendreSync();
   if (!V.feuille && ['accueil', 'liste', 'marques', 'fiche'].includes(route().ecran)) rendre(); // jamais pendant une saisie
-  if (encore) synchro();
+  if (encore || V.aRefaire) synchro();
 }
-function relancer() { clearInterval(minuterie); minuterie = setInterval(() => { if (ET.file.length) synchro(); }, 30000); }
+// Un appel au programme du Sheet ; une erreur s'il ne répond pas « ok »
+async function appeler(corps) {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 30000);
+  try {
+    const r = await fetch(URL_SCRIPT, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(corps), signal: ctl.signal });
+    const o = await r.json();
+    V.cleRefusee = o.erreur === 'cle';
+    if (!o.ok) throw new Error(o.erreur === 'cle' ? 'Lien refusé par le Sheet : rouvre ton lien d’installation.' : (o.erreur || 'réponse inattendue'));
+    return o;
+  } finally { clearTimeout(t); }
+}
+function relancer() { clearInterval(minuterie); minuterie = setInterval(() => { if (ET.file.length || ET.photos.length) synchro(); }, 30000); }
 
 function rendreSync() {
-  const b = $('#sync'), n = ET.file.length;
+  const b = $('#sync'), n = ET.file.length + ET.photos.length;
   b.classList.toggle('att', n > 0 || !!V.erreur);
   if (!URL_SCRIPT) b.textContent = 'Essai, pas relié';
   else if (!CLE) b.textContent = 'Lien manquant';
   else if (V.enCours) b.textContent = 'Envoi…';
   else if (V.erreur) b.textContent = 'Problème d’envoi';
-  else if (n) b.textContent = pluriel(n, 'changement') + ' à envoyer';
+  else if (n) b.textContent = attenteTexte() + ' à envoyer';
   else b.textContent = 'Tout est envoyé ✓';
 }
+const attenteTexte = () => [ET.file.length ? pluriel(ET.file.length, 'changement') : '', ET.photos.length ? pluriel(ET.photos.length, 'photo') : ''].filter(Boolean).join(' et ');
 function expliquerSync() {
-  const n = ET.file.length;
+  const n = ET.file.length + ET.photos.length;
   let t;
   if (!URL_SCRIPT) t = 'Version d’essai : les articles restent dans ce téléphone, rien ne part dans un Google Sheet.';
   else if (!CLE || V.cleRefusee) return ouvrirFeuille('cle');
   else if (V.erreur) t = V.erreur;
-  else if (n) t = (V.horsLigne ? 'Pas de réseau : ' : '') + pluriel(n, 'changement') + ' gardé' + (n > 1 ? 's' : '') + ' dans le téléphone, envoi automatique dès que ça capte.';
+  else if (n) t = (V.horsLigne ? 'Pas de réseau : ' : '') + attenteTexte() + ' gardé' + (n > 1 ? 's' : '') + ' dans le téléphone, envoi automatique dès que ça capte.';
   else t = 'Tout est dans le Google Sheet' + (ET.synchro ? ' (dernier envoi à ' + new Date(ET.synchro).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + ')' : '') + '.';
   toast(t, 4000);
   if (URL_SCRIPT && CLE) synchro();
+}
+
+// ---------- photos : réduites dans le téléphone, gardées dans sa mémoire (IndexedDB), envoyées au Drive dès que ça capte
+// Chaque photo est gardée en deux tailles : img (1000 px, pour la fiche) et mini (160 px, pour la liste).
+const PH = { db: null, mini: {}, demande: {}, chaine: Promise.resolve() };
+function base(mode, fn) {
+  const ouvrir = PH.db || (PH.db = new Promise((ok, ko) => {
+    const r = indexedDB.open('suivi-vinted', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('photos');
+    r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error);
+  }));
+  return ouvrir.then(db => new Promise((ok, ko) => {
+    const t = db.transaction('photos', mode), q = fn(t.objectStore('photos'));
+    t.oncomplete = () => ok(q && q.result); t.onerror = () => ko(t.error);
+  }));
+}
+const photoLire = id => base('readonly', s => s.get(id));
+const photoEcrire = (id, v) => base('readwrite', s => s.put(v, id));
+const aPhoto = a => !!(a && (a.photo || ET.photos.includes(a.id)));
+
+// Réduit une image (fichier ou adresse) à « max » pixels de côté, en jpeg
+async function reduire(source, max, qualite) {
+  const url = typeof source === 'string' ? source : URL.createObjectURL(source);
+  try {
+    const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ko(new Error('image illisible')); i.src = url; });
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', qualite);
+  } finally { if (typeof source !== 'string') URL.revokeObjectURL(url); }
+}
+async function preparerPhoto(fichier) {
+  const img = await reduire(fichier, 1000, 0.75);
+  return { img, mini: await reduire(img, 160, 0.7), drive: null };
+}
+async function poserPhoto(id, p) {
+  await photoEcrire(id, p);
+  PH.mini[id] = p.mini;
+  if (!ET.photos.includes(id)) ET.photos.push(id);
+  sauver();
+  synchro();
+}
+
+// Photo d'un article : d'abord la mémoire du téléphone, sinon redemandée au Drive (une à la fois)
+async function photoDe(id, grande) {
+  if (!grande && PH.mini[id]) return PH.mini[id];
+  const p = (await photoLire(id).catch(() => null)) || (await telecharger(id));
+  if (!p) return null;
+  PH.mini[id] = p.mini;
+  return grande ? p.img : p.mini;
+}
+// Une seule demande par photo, même si l'écran se redessine entre-temps ; à nouveau possible après un échec
+function telecharger(id) {
+  const a = ET.articles[id];
+  if (!a || !a.photo || !URL_SCRIPT || !CLE) return Promise.resolve(null);
+  const f = a.photo;
+  if (!PH.demande[f]) {
+    PH.demande[f] = PH.chaine = PH.chaine.then(async () => {
+      const o = await appeler({ k: CLE, action: 'image', photo: f });
+      const q = { img: o.image, mini: await reduire(o.image, 160, 0.7), drive: f };
+      await photoEcrire(id, q);
+      return q;
+    }).catch(() => { delete PH.demande[f]; return null; });
+  }
+  return PH.demande[f];
+}
+function afficherPhotos() {
+  document.querySelectorAll('img[data-ph]').forEach(async el => {
+    const src = await photoDe(el.dataset.ph, el.hasAttribute('data-grande'));
+    if (src && el.isConnected) { el.src = src; el.parentNode.classList.add('ok'); }
+  });
+}
+
+// Prise de photo : un seul champ caché, « cible » = l'écran d'ajout ou l'id d'un article
+let cible = null;
+function prendrePhoto(c) { cible = c; const i = $('#prise'); i.value = ''; i.click(); }
+async function photoChoisie(fichier) {
+  if (!fichier) return;
+  const c = cible;
+  try {
+    const p = await preparerPhoto(fichier);
+    if (c === 'ajout') { V.photoAjout = p; montrerPhotoAjout(); }
+    else if (ET.articles[c]) { await poserPhoto(c, p); toast('Photo ajoutée ✓'); if (!V.feuille) rendre(); }
+  } catch (e) { toast('Photo illisible, réessaie', 3000); }
 }
 
 // ---------- navigation (le bouton retour d'Android marche)
@@ -166,8 +289,14 @@ function rendre() {
   $('#titre').textContent = r.ecran === 'fiche' ? ET.articles[r.id].nom || 'Article' : titres[r.ecran];
   $('#retour').hidden = r.ecran !== 'fiche';
   document.querySelectorAll('#nav [data-n]').forEach(b => b.classList.toggle('on', b.dataset.n === r.ecran));
-  $('#app').innerHTML = ecrans[r.ecran](r);
+  const arrivee = r.ecran !== V.ecran; // animations seulement en arrivant sur l'écran, pas après un envoi au Sheet
+  V.ecran = r.ecran;
+  const app = $('#app');
+  app.innerHTML = ecrans[r.ecran](r);
+  app.classList.toggle('anim', arrivee);
+  if (arrivee && r.ecran === 'accueil') defiler(app);
   if (r.ecran === 'ajout') brancherAjout();
+  afficherPhotos();
   rendreSync();
 }
 
@@ -189,19 +318,59 @@ function ecranAccueil() {
   const relier = URL_SCRIPT && (!CLE || V.cleRefusee) ? '<div class="card"><b>' + (V.cleRefusee ? 'Lien refusé par ton Google Sheet.' : 'Appli pas encore reliée à ton Google Sheet.') + '</b><p class="sub" style="margin:4px 0 10px">Colle une fois ton lien d’installation (celui qui finit par ?k=…).</p><button class="btn acc" data-cle>Coller mon lien</button></div>' : '';
   if (!l.length) return relier + '<div class="card vide"><p><b>Aucun article pour l’instant.</b></p><p>Chez Noz, appuie sur « Ajouter » : le nom, la taille et le prix payé suffisent.</p><button class="btn acc" data-go="#ajout">Ajouter un premier article</button></div>';
 
+  const pvMois = somme(duMois);
   const tuile = s => '<button class="tile' + ((s === 'envoyer' || s === 'poster') && par[s].length ? ' chaud' : '') + '" data-go="#liste/' + s + '">'
-    + '<span class="n">' + par[s].length + '</span><span class="l"><span class="dot" style="background:' + couleur(s) + '"></span>' + NOMS[s] + '</span></button>';
-  return relier + '<div class="grid5">' + ETAPES.map(tuile).join('')
-    + '<button class="tile tous" data-go="#liste/tous"><span class="n">' + l.length + '</span><span class="l">Tous les articles</span></button></div>'
+    + '<span class="haut"><span class="n">' + cpt(par[s].length) + '</span>' + icone(s, 30) + '</span><span class="l">' + NOMS[s] + '</span></button>';
+  return relier
+    + '<div class="hero"><div class="k">Plus-value de ' + MOIS[new Date().getMonth()] + '</div>'
+    + '<div class="v' + (pvMois < 0 ? ' neg' : '') + '">' + cpt(pvMois, 'es') + '</div>'
+    + '<div class="s">' + (duMois.length ? pluriel(duMois.length, 'vente') + ' · multiple moyen ' + fois(multMoy) : 'Pas encore de vente ce mois-ci') + '</div>'
+    + graphique6Mois(vendus) + '</div>'
+    + '<div class="grid5">' + ETAPES.map(tuile).join('')
+    + '<button class="tile tous" data-go="#liste/tous"><span class="n">' + cpt(l.length) + '</span><span class="l">Tous les articles</span></button></div>'
     + (alertes.length ? '<button class="alerte" data-go="#liste/alerte">⚠<span>' + pluriel(alertes.length, 'article') + ' en ligne depuis plus de ' + JOURS_ALERTE + ' jours</span>›</button>' : '')
-    + '<div class="card"><div class="k-l">Plus-value de ' + MOIS[new Date().getMonth()] + '</div>'
-    + '<div class="big ' + classePV(duMois.length ? somme(duMois) : null) + '">' + (duMois.length ? euros(somme(duMois), true) : '0 €') + '</div>'
-    + '<div class="sub">' + (duMois.length ? pluriel(duMois.length, 'vente') + ' · multiple moyen ' + fois(multMoy) : 'Pas encore de vente ce mois-ci') + '</div></div>'
-    + '<div class="duo"><div class="card"><div class="k-l">Plus-value totale</div><div class="big ' + classePV(vendus.length ? somme(vendus) : null) + '" style="font-size:24px">' + (vendus.length ? euros(somme(vendus), true) : '0 €') + '</div>'
+    + '<div class="duo"><div class="card"><div class="k-l">Plus-value totale</div><div class="big ' + classePV(vendus.length ? somme(vendus) : null) + '" style="font-size:24px">' + cpt(somme(vendus), 'es') + '</div>'
     + '<div class="sub">' + pluriel(vendus.length, 'vente') + (premier ? ' depuis le ' + jourCourt(premier) : '') + '</div></div>'
-    + '<div class="card"><div class="k-l">Argent immobilisé</div><div class="big" style="font-size:24px">' + euros(immo) + '</div>'
+    + '<div class="card"><div class="k-l">Argent immobilisé</div><div class="big" style="font-size:24px">' + cpt(immo, 'e') + '</div>'
     + '<div class="sub">dans ' + pluriel(stock.length, 'article') + ' pas encore vendu' + (stock.length > 1 ? 's' : '') + '</div></div></div>'
     + (aRecevoir ? '<div class="sub" style="text-align:center">' + euros(aRecevoir) + ' de ventes pas encore reçues sur ton porte-monnaie Vinted</div>' : '');
+}
+
+// Plus-value des 6 derniers mois, par mois de vente (le mois en cours en orange)
+function graphique6Mois(vendus) {
+  const now = new Date(), mois = [];
+  for (let k = 5; k >= 0; k--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - k, 1);
+    const cle = d.getFullYear() + '-' + p2(d.getMonth() + 1);
+    const l = vendus.filter(a => (a.vendu || '').slice(0, 7) === cle);
+    mois.push({ m: MOIS_COURT[d.getMonth()], n: l.length, v: l.reduce((s, a) => s + calc(a).pv, 0) });
+  }
+  const H = 62, hautMax = Math.max(0, ...mois.map(x => x.v)), basMax = Math.max(0, ...mois.map(x => -x.v));
+  const tot = hautMax + basMax || 1, hH = hautMax + basMax ? Math.round(H * hautMax / tot) : H, hB = H - hH;
+  return '<div class="barres" role="img" aria-label="Plus-value des 6 derniers mois">' + mois.map((x, k) => {
+    const h = x.v > 0 ? Math.max(3, Math.round(H * x.v / tot)) : 0, b = x.v < 0 ? Math.max(3, Math.round(H * -x.v / tot)) : 0;
+    return '<div class="barre' + (k === 5 ? ' ce' : '') + '"><span class="x">' + (x.n ? euros(Math.round(x.v), true) : '') + '</span>'
+      + '<div class="zone"><div class="h" style="height:' + hH + 'px">' + (h ? '<i style="height:' + h + 'px"></i>' : '') + '</div>'
+      + '<div class="b" style="height:' + hB + 'px">' + (b ? '<i style="height:' + b + 'px"></i>' : '') + '</div></div>'
+      + '<span class="m">' + x.m + '</span></div>';
+  }).join('') + '</div>';
+}
+
+// Chiffres qui défilent : le texte final est déjà écrit, l'animation part de zéro
+const FORMATS = { n: x => String(Math.round(x)), e: x => euros(x), es: x => euros(x, true) };
+const cpt = (x, f) => '<span data-cpt="' + (x || 0) + '" data-f="' + (f || 'n') + '">' + FORMATS[f || 'n'](x || 0) + '</span>';
+function defiler(zone) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const els = [...zone.querySelectorAll('[data-cpt]')].filter(e => Number(e.dataset.cpt));
+  if (!els.length) return;
+  const t0 = performance.now(), duree = 750;
+  const pas = t => {
+    const p = Math.min(1, (t - t0) / duree), e = 1 - Math.pow(1 - p, 3);
+    els.forEach(el => { const v = Number(el.dataset.cpt), f = FORMATS[el.dataset.f]; el.textContent = p < 1 ? f(el.dataset.f === 'n' ? v * e : Math.round(v * e)) : f(v); });
+    if (p < 1) requestAnimationFrame(pas);
+  };
+  els.forEach(el => { el.textContent = FORMATS[el.dataset.f](0); });
+  requestAnimationFrame(pas);
 }
 
 // ---------- écran Liste
@@ -220,9 +389,12 @@ function ligneArticle(a) {
   const c = calc(a);
   const det = [a.marque, a.taille].filter(Boolean).join(' · ');
   let droite;
-  if (estVendu(a)) droite = '<b>' + euros(a.prixVendu) + '</b><div class="sub ' + classePV(c.pv) + '">' + euros(c.pv, true) + '</div>';
+  if (estVendu(a)) droite = '<b>' + euros(a.prixVendu) + '</b><div><span class="gain' + (c.pv < 0 ? ' neg' : '') + '">' + euros(c.pv, true) + '</span></div>';
   else droite = '<b>' + euros(a.prixPaye) + '</b><div class="sub">' + (vide(a.prixVise) ? 'payé' : 'visé ' + euros(a.prixVise)) + '</div>';
-  return '<button class="ligne" data-go="#fiche/' + esc(a.id) + '"><div class="g"><div class="t">' + esc(a.nom || 'Sans nom') + '</div>'
+  const m = (a.marque || '').trim();
+  const av = aPhoto(a) ? '<span class="vig"><img data-ph="' + esc(a.id) + '" alt=""></span>' : m ? '<span class="av" style="background:' + teinte(m) + '" aria-hidden="true">' + esc(m.replace(/^[^A-Za-zÀ-ÿ0-9]+/, '').charAt(0) || '?') + '</span>'
+    : '<span class="av sans" aria-hidden="true">' + ICONES.poster + '</span>';
+  return '<button class="ligne" data-go="#fiche/' + esc(a.id) + '">' + av + '<div class="g"><div class="t">' + esc(a.nom || 'Sans nom') + '</div>'
     + '<div class="sub">' + pill(a.statut) + (det ? ' ' + esc(det) : '') + '</div>'
     + (enAlerte(a) ? '<span class="warn">En ligne depuis ' + c.enLigne + ' jours</span>' : '') + '</div>'
     + '<div class="d">' + droite + '</div></button>';
@@ -239,12 +411,20 @@ function ecranAjout() {
     + '<input id="taille-autre" name="tailleAutre" placeholder="Autre" value="' + (TAILLES.includes(V.taille) ? '' : esc(V.taille)) + '"></div></div>'
     + '<label class="f">Prix payé chez Noz<div class="euro"><input name="prix" inputmode="decimal" required placeholder="8,99" enterkeyhint="done"></div></label>'
     + '<div class="aide" id="aide-x2">Règle ×2 : à revendre au moins le double.</div>'
+    + '<div id="photo-ajout"></div>'
     + '<div class="err" id="err-ajout" hidden></div>'
     + '<button class="btn acc">Ajouter (à poster)</button></form>'
     + '<p class="sub" style="text-align:center;margin:0">La marque et le prix visé se notent au moment de la mise en ligne.</p>';
 }
+function montrerPhotoAjout() {
+  const z = $('#photo-ajout'); if (!z) return;
+  z.innerHTML = V.photoAjout
+    ? '<div class="photo-aj"><img src="' + V.photoAjout.mini + '" alt="Photo de l’article"><span>Photo prête</span><button type="button" class="btn lien" data-prendre="ajout">Changer</button><button type="button" class="btn dan" data-sans-photo>Retirer</button></div>'
+    : '<button type="button" class="btn-photo" data-prendre="ajout">' + ICONE_PHOTO + 'Prendre une photo <small>(facultatif)</small></button>';
+}
 function brancherAjout() {
   const f = $('#f-ajout'), prix = f.prix, aide = $('#aide-x2');
+  montrerPhotoAjout();
   prix.addEventListener('input', () => {
     const n = nombre(prix.value);
     aide.textContent = n > 0 ? 'Règle ×2 : à revendre au moins ' + euros(n * 2) + '.' : 'Règle ×2 : à revendre au moins le double.';
@@ -256,6 +436,7 @@ function brancherAjout() {
     if (!nom) { err.textContent = 'Donne un nom à l’article.'; err.hidden = false; return; }
     if (n == null || isNaN(n)) { err.textContent = 'Prix payé : un nombre, par exemple 8,99.'; err.hidden = false; return; }
     const a = enregistrer({ id: nouvelId('a'), nom, marque: '', taille: V.taille, statut: 'poster', prixPaye: n, prixVise: null, prixVendu: null, frais: null, achete: aujourdhui(), poste: null, vendu: null, envoye: null, termine: null, note: '' }, 'ajout');
+    if (V.photoAjout) { poserPhoto(a.id, V.photoAjout); V.photoAjout = null; }
     V.dernierAjout.push(a);
     toast('« ' + nom + ' » ajouté, à poster');
     rendre();
@@ -277,16 +458,21 @@ function ecranFiche(r) {
   ];
   if (c.jours != null) chiffres.push(['Vendu en', pluriel(c.jours, 'jour')]);
   if (c.enLigne != null) chiffres.push(['En ligne depuis', '<span class="' + (enAlerte(a) ? 'neg' : '') + '">' + pluriel(c.enLigne, 'jour') + '</span>']);
-  const etapes = ETAPES.map((s, k) => {
+  // Frise : 5 pastilles reliées, l'étape en cours entourée, la date d'entrée dans chaque étape dessous
+  const frise = ETAPES.map((s, k) => {
     const d = a[DATE_DE[s]];
-    return '<li class="' + (k <= i ? 'fait' : '') + '"><span class="dot" style="background:' + (k <= i ? couleur(s) : 'var(--ctl)') + '"></span><span class="q">' + QUAND[DATE_DE[s]] + '</span><span class="x">' + (d ? jourFR(d) : '') + '</span></li>';
+    return '<div class="fr' + (k <= i ? ' fait' : '') + (k === i ? ' ici' : '') + '" style="--c:' + couleur(s) + '"' + (k === i ? ' aria-current="step"' : '') + ' title="' + QUAND[DATE_DE[s]] + '">'
+      + '<span class="p">' + ICONES[s] + '</span><span class="n">' + NOMS[s] + '</span><span class="d">' + (d && k <= i ? jourCourt(d) : '') + '</span></div>';
   }).join('');
-  return '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px">'
+  const photo = aPhoto(a)
+    ? '<div class="photo-g"><img data-ph="' + esc(a.id) + '" data-grande alt="Photo de l’article"><button type="button" class="chg" data-prendre="' + esc(a.id) + '">' + ICONE_PHOTO + 'Changer</button></div>'
+    : '<button type="button" class="btn-photo" data-prendre="' + esc(a.id) + '">' + ICONE_PHOTO + 'Ajouter une photo</button>';
+  return photo + '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px">'
     + '<div>' + pill(a.statut) + '</div><div class="sub">' + esc([a.marque, a.taille].filter(Boolean).join(' · ') || 'Marque à noter') + '</div></div>'
+    + '<div class="frise">' + frise + '</div>'
     + (enAlerte(a) ? '<p class="warn" style="margin:10px 0 0">En ligne depuis plus de ' + JOURS_ALERTE + ' jours : baisser le prix ?</p>' : '') + '</div>'
     + (suivant ? '<button class="btn acc" data-etape="' + esc(a.id) + '">' + suivant + '</button>' : '<div class="recap">Vente terminée, argent reçu.</div>')
     + '<div class="card chiffres">' + chiffres.map(x => '<div><span class="k-l">' + x[0] + '</span><b>' + x[1] + '</b></div>').join('') + '</div>'
-    + '<div class="card"><ul class="etapes">' + etapes + '</ul></div>'
     + (a.note ? '<div class="card"><span class="k-l">Note</span><div>' + esc(a.note) + '</div></div>' : '')
     + '<button class="btn sec" data-modif="' + esc(a.id) + '">Modifier</button>'
     + (i > 0 ? '<button class="btn lien" data-arriere="' + esc(a.id) + '">Revenir à « ' + NOMS[ETAPES[i - 1]] + ' »</button>' : '')
@@ -450,6 +636,8 @@ document.addEventListener('click', ev => {
   if (d.go) { if (d.go === '#ajout' && route().ecran !== 'ajout') V.dernierAjout = []; aller(d.go); }
   else if (d.rep) { history.replaceState(null, '', d.rep); rendre(); }
   else if (d.taille) { V.taille = V.taille === d.taille ? '' : d.taille; const f = $('#f-ajout'); f.tailleAutre.value = ''; f.querySelectorAll('[data-taille]').forEach(x => x.classList.toggle('on', x.dataset.taille === V.taille)); }
+  else if (d.prendre) prendrePhoto(d.prendre);
+  else if (d.sansPhoto !== undefined) { V.photoAjout = null; montrerPhotoAjout(); }
   else if (d.etape) etapeSuivante(d.etape);
   else if (d.arriere) etapeArriere(d.arriere);
   else if (d.modif) ouvrirFeuille('modif', d.modif);
@@ -459,6 +647,7 @@ document.addEventListener('click', ev => {
   else if (b.id === 'retour') history.length > 1 ? history.back() : aller('#liste');
   else if (b.id === 'sync') expliquerSync();
 });
+$('#prise').addEventListener('change', ev => photoChoisie(ev.target.files[0]));
 window.addEventListener('hashchange', () => { if (!V.feuille) rendre(); });
 window.addEventListener('online', synchro);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') synchro(); });

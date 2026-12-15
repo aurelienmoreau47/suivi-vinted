@@ -12,6 +12,10 @@ Appli de suivi des articles achetés chez Noz et revendus sur Vinted. Page web i
 À poster (ajout chez Noz) → En ligne (marque + prix demandé) → À envoyer (prix vendu + frais) → Envoyé → Terminé (argent reçu). Bouton « Revenir » pour corriger une étape. « Supprimer » = statut « Supprimé » dans le Sheet, rien n'est effacé.
 Plus-value = prix vendu − prix payé − frais. Multiple = prix vendu ÷ prix payé. Alerte si en ligne depuis plus de 30 jours.
 
+## Photos (version 2, préparée le 15/12/2026)
+Une photo par article, prise à l'ajout chez Noz ou depuis la fiche (« Ajouter une photo », « Changer »). Le téléphone la réduit (1000 px, plus une vignette de 160 px), la garde dans sa mémoire (IndexedDB, base « suivi-vinted ») et l'envoie dès que ça capte : le script la range dans le dossier Drive privé « Suivi Noz Vinted - photos » et la colonne « Photo » du Sheet donne son lien. Si le téléphone perd ses photos, l'appli les redemande au Drive (seulement les fichiers de ce dossier). Rien n'est jamais effacé du Drive, même en changeant de photo.
+Le programme du Sheet n'est plus limité au seul Sheet (« @OnlyCurrentDoc » retiré) : il a besoin du Drive pour les photos.
+
 ## En ligne depuis le 15/12/2026
 https://aurelienmoreau47.github.io/suivi-vinted/ (dépôt public aurelienmoreau47/suivi-vinted, GitHub Pages sur main). Sheet « Suivi Noz Vinted » du compte perso, programme « Suivi Noz Vinted », déploiement « Reception articles v1 » (adresse /exec dans app.js). Le lien d'installation avec la clé n'est que dans le journal Apps Script (afficherLien) et chez Aurélien.
 Mise à jour du site : modifier, changer CACHE dans sw.js, commit, git push (le compte perso est enregistré sur le PC).
@@ -24,4 +28,5 @@ Mise à jour du site : modifier, changer CACHE dans sw.js, commit, git push (le 
 5. Dépôt public `aurelienmoreau47/suivi-vinted` (créé par Aurélien), GitHub Pages sur la branche principale. Adresse : https://aurelienmoreau47.github.io/suivi-vinted/
 6. Sur le téléphone : ouvrir le lien d'installation dans Chrome, puis menu ⋮ > Ajouter à l'écran d'accueil.
 
-Mise à jour du programme du Sheet : coller le nouveau Code.gs, puis Déployer > Gérer les déploiements > crayon > Nouvelle version.
+Mise à jour du programme du Sheet : coller le nouveau Code.gs, enregistrer, lancer `installer` une fois (autorise le Drive, ajoute la colonne « Photo » au bout de l'onglet Articles, garde la même clé), puis Déployer > Gérer les déploiements > crayon > Nouvelle version.
+Tant que le programme n'est pas à jour, les photos restent en attente dans le téléphone (« photo à envoyer »), rien ne se perd.

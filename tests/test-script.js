@@ -65,10 +65,10 @@ r = G.appel({ k: cle, action: 'envoyer', ops: [{ op: 'o5', a: Object.assign({}, 
 verif(art.getRange(2, col('Plus-value')).getValue() === '' && art.getRange(2, col('Vendu le')).getValue() === '', 'retour en arrière efface la vente');
 
 // colonne ajoutée à la main gardée
-art.getRange(1, 20).setValue('Ma note');
-art.getRange(2, 20).setValue('à repasser');
+art.getRange(1, 21).setValue('Ma note');
+art.getRange(2, 21).setValue('à repasser');
 G.appel({ k: cle, action: 'envoyer', ops: [{ op: 'o6', a: Object.assign({}, a1v, { modifie: 4000 }) }] });
-verif(art.getRange(2, 20).getValue() === 'à repasser', 'colonne ajoutée à la main gardée');
+verif(art.getRange(2, 21).getValue() === 'à repasser', 'colonne ajoutée à la main gardée');
 
 // journal
 const jr = G.classeur.getSheetByName('Journal');
@@ -79,6 +79,40 @@ r = JSON.parse(G.ctx.doPost({ postData: { contents: 'pas du json' } }).getConten
 verif(r.ok === false, 'demande illisible refusée');
 r = G.appel({ k: cle, action: 'envoyer', ops: [null, { op: 'x' }, { a: { id: 'z' } }] });
 verif(r.ok && r.recus.length === 0 && r.articles.length === 2, 'opérations incomplètes ignorées');
+
+// photos
+const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 200, 0xff, 0xd9]).toString('base64');
+r = G.appel({ k: 'mauvaise', action: 'photo', id: 'a1', image: jpeg });
+verif(r.ok === false && r.erreur === 'cle', 'photo refusée sans la clé');
+r = G.appel({ k: cle, action: 'photo', id: 'a1', nom: 'Pull/col: roulé', image: 'data:image/jpeg;base64,' + jpeg });
+verif(r.ok && /^[\w-]{10,}$/.test(r.photo), 'photo reçue, identifiant renvoyé');
+const fp = G.drive.fichiers.get(r.photo);
+verif(fp && fp.parent.nom === 'Suivi Noz Vinted - photos' && fp.nom === 'Pull col  roulé (a1).jpg', 'photo rangée dans le dossier, nom lisible (' + (fp && fp.nom) + ')');
+verif(Buffer.from(fp.octets.map(x => x & 255)).toString('base64') === jpeg, 'photo enregistrée sans abîmer l’image');
+const photoId = r.photo;
+r = G.appel({ k: cle, action: 'photo', id: 'a2', image: jpeg });
+verif(G.drive.fichiers.get(r.photo).parent === fp.parent && G.drive.dossiers.size === 1, 'un seul dossier pour toutes les photos');
+r = G.appel({ k: cle, action: 'photo', id: 'a1', image: 'A'.repeat(3000004) });
+verif(r.ok === false, 'photo trop lourde refusée');
+r = G.appel({ k: cle, action: 'image', photo: photoId });
+verif(r.ok && r.image === 'data:image/jpeg;base64,' + jpeg, 'photo renvoyée au téléphone telle quelle');
+const ailleurs = G.drive.DriveApp._fichierAilleurs();
+r = G.appel({ k: cle, action: 'image', photo: ailleurs.getId() });
+verif(r.ok === false, 'un fichier hors du dossier des photos n’est jamais renvoyé');
+r = G.appel({ k: cle, action: 'envoyer', ops: [{ op: 'o7', a: Object.assign({}, a1v, { photo: photoId, modifie: 5000 }) }] });
+verif(art.getRange(2, col('Photo')).getValue() === 'https://drive.google.com/file/d/' + photoId + '/view', 'lien de la photo dans la colonne Photo');
+verif(r.articles.find(a => a.id === 'a1').photo === photoId && r.articles.find(a => a.id === 'a2').photo === null, 'photo relue par l’appli');
+
+// ancien Sheet sans colonne Photo : la colonne est ajoutée au bout, sans rien déplacer
+const G2 = creerGoogle();
+const vieux = G2.classeur.insertSheet('Articles');
+const ent = ['Id', 'Article', 'Marque', 'Taille', 'Statut', 'Prix payé', 'Prix visé', 'Prix vendu', 'Frais', 'Acheté le', 'Mis en ligne le', 'Vendu le', 'Envoyé le', 'Argent reçu le', 'Note', 'Plus-value', 'Multiple', 'Jours pour vendre', 'Repère appli (ne pas toucher)'];
+vieux.getRange(1, 1, 1, 19).setValues([ent]);
+G2.ctx.installer();
+r = G2.appel({ k: G2.props.CLE, action: 'envoyer', ops: [{ op: 'p1', a: Object.assign({}, a1, { photo: photoId }) }] });
+const t2 = vieux.getRange(1, 1, 1, 21).getValues()[0];
+verif(t2[18] === 'Repère appli (ne pas toucher)' && t2[19] === 'Photo' && t2[20] === '', 'ancien Sheet : colonne Photo ajoutée au bout');
+verif(vieux.getRange(2, 20).getValue().includes(photoId) && r.articles[0].photo === photoId, 'ancien Sheet : lien de la photo écrit et relu');
 
 console.log(ok + ' vérifications réussies, ' + ko + ' en échec');
 process.exit(ko ? 1 : 0);

@@ -1,9 +1,10 @@
 /**
- * @OnlyCurrentDoc
  * Suivi Noz Vinted : reçoit les articles envoyés par l'appli et les range dans l'onglet « Articles »
  * (une ligne par article). Chaque changement est aussi noté dans « Journal », qui n'est jamais effacé.
  *
  * INSTALLATION : voir README.md (une seule fois, avec le compte propriétaire du Google Sheet).
+ * Les photos des articles sont rangées dans le dossier Drive « Suivi Noz Vinted - photos » (privé, créé
+ * à la première photo) ; la colonne « Photo » donne le lien de chacune. Rien n'y est jamais effacé.
  * Fonctions à lancer depuis l'éditeur, aucune n'efface quoi que ce soit :
  *   installer     crée les onglets qui manquent et la clé d'accès, puis affiche le lien d'installation
  *   afficherLien  réaffiche le lien d'installation (à ouvrir sur le téléphone, à ne partager avec personne)
@@ -14,18 +15,20 @@
  * prochaine connexion. Ne pas toucher à la colonne « Id » ni à la colonne « Repère appli ».
  */
 
-const VERSION = 'suivi-vinted 1';
+const VERSION = 'suivi-vinted 2';
+const DOSSIER_PHOTOS = 'Suivi Noz Vinted - photos';
+const TAILLE_MAX_PHOTO = 3000000; // en caractères de texte encodé, soit environ 2 Mo d'image
 const SITE = 'https://aurelienmoreau47.github.io/suivi-vinted/'; // adresse de l'appli en ligne, sert seulement à afficher le lien
 
 const ONGLET_ARTICLES = 'Articles';
 const ONGLET_JOURNAL = 'Journal';
 // [nom dans l'appli, titre de la colonne dans le Sheet, genre]
-// genre : t texte, s statut, n nombre, d date, c calcul (écrit par le script, jamais relu)
+// genre : t texte, s statut, n nombre, d date, p photo (lien Drive), c calcul (écrit par le script, jamais relu)
 const COLONNES = [
   ['id', 'Id', 't'], ['nom', 'Article', 't'], ['marque', 'Marque', 't'], ['taille', 'Taille', 't'], ['statut', 'Statut', 's'],
   ['prixPaye', 'Prix payé', 'n'], ['prixVise', 'Prix visé', 'n'], ['prixVendu', 'Prix vendu', 'n'], ['frais', 'Frais', 'n'],
   ['achete', 'Acheté le', 'd'], ['poste', 'Mis en ligne le', 'd'], ['vendu', 'Vendu le', 'd'], ['envoye', 'Envoyé le', 'd'], ['termine', 'Argent reçu le', 'd'],
-  ['note', 'Note', 't'],
+  ['note', 'Note', 't'], ['photo', 'Photo', 'p'],
   ['pv', 'Plus-value', 'c'], ['mult', 'Multiple', 'c'], ['jours', 'Jours pour vendre', 'c'],
   ['modifie', 'Repère appli (ne pas toucher)', 'n']
 ];
@@ -44,6 +47,8 @@ function doPost(e) {
   const verrou = LockService.getScriptLock();
   verrou.waitLock(20000);
   try {
+    if (q.action === 'photo') return json(sv_photo(q));
+    if (q.action === 'image') return json(sv_image(q));
     const recus = q.action === 'envoyer' ? sv_enregistrer(Array.isArray(q.ops) ? q.ops : []) : [];
     return json({ ok: true, version: VERSION, recus: recus, articles: sv_lireArticles() });
   } catch (x) {
@@ -115,6 +120,7 @@ function sv_ecrireLigne(f, r, idx, a) {
 function sv_versSheet(v, genre) {
   if (v == null || v === '') return '';
   if (genre === 's') return STATUTS[v] || String(v);
+  if (genre === 'p') return 'https://drive.google.com/file/d/' + String(v) + '/view';
   if (genre === 'n' || genre === 'c') { const n = Number(v); return isFinite(n) ? n : ''; }
   if (genre === 'd') {
     const m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -163,6 +169,7 @@ function sv_lireArticles() {
 function sv_depuisSheet(v, genre, inverse) {
   if (genre === 't') return v == null ? '' : String(v);
   if (v === '' || v == null) return null;
+  if (genre === 'p') { const m = String(v).match(/\/d\/([\w-]{10,})/) || String(v).trim().match(/^([\w-]{10,})$/); return m ? m[1] : null; }
   if (genre === 's') { const s = String(v).trim(); return inverse[s] || (STATUTS[s] ? s : 'poster'); }
   if (genre === 'n') {
     if (typeof v === 'number') return v;
@@ -179,6 +186,41 @@ function sv_depuisSheet(v, genre, inverse) {
   return v;
 }
 
+// ---------- photos : le téléphone envoie une photo déjà réduite (jpeg en texte encodé), le script la range
+// dans le dossier Drive et renvoie son identifiant ; l'appli le note ensuite dans l'article comme un autre changement.
+function sv_photo(q) {
+  const id = String(q.id || ''), img = String(q.image || '').replace(/^data:image\/\w+;base64,/, '');
+  if (!/^[\w-]{1,60}$/.test(id) || !img) return { ok: false, erreur: 'photo incomplète' };
+  if (img.length > TAILLE_MAX_PHOTO) return { ok: false, erreur: 'photo trop lourde' };
+  const nom = (String(q.nom || '').replace(/[\\/:*?"<>|]/g, ' ').trim().slice(0, 60) || 'Article') + ' (' + id + ').jpg';
+  const fichier = sv_dossier().createFile(Utilities.newBlob(Utilities.base64Decode(img), 'image/jpeg', nom));
+  return { ok: true, version: VERSION, photo: fichier.getId() };
+}
+
+// Renvoie une photo au téléphone (s'il ne l'a plus), seulement si elle est dans le dossier des photos
+function sv_image(q) {
+  const fid = String(q.photo || '');
+  if (!/^[\w-]{10,}$/.test(fid)) return { ok: false, erreur: 'photo inconnue' };
+  const dossier = sv_dossier(false);
+  if (!dossier) return { ok: false, erreur: 'photo introuvable' };
+  let f;
+  try { f = DriveApp.getFileById(fid); } catch (x) { return { ok: false, erreur: 'photo introuvable' }; }
+  const parents = f.getParents();
+  let dedans = false;
+  while (parents.hasNext()) if (parents.next().getId() === dossier.getId()) dedans = true;
+  if (!dedans) return { ok: false, erreur: 'photo introuvable' };
+  return { ok: true, version: VERSION, image: 'data:image/jpeg;base64,' + Utilities.base64Encode(f.getBlob().getBytes()) };
+}
+
+function sv_dossier(creer) {
+  const p = PropertiesService.getScriptProperties(), id = p.getProperty('DOSSIER');
+  if (id) { try { const d = DriveApp.getFolderById(id); if (!d.isTrashed()) return d; } catch (x) { } }
+  if (creer === false) return null;
+  const d = DriveApp.createFolder(DOSSIER_PHOTOS);
+  p.setProperty('DOSSIER', d.getId());
+  return d;
+}
+
 // ---------- outils
 function sv_onglet(nom, entete) {
   const c = SpreadsheetApp.getActiveSpreadsheet();
@@ -187,6 +229,11 @@ function sv_onglet(nom, entete) {
   if (f.getLastRow() === 0) {
     f.getRange(1, 1, 1, entete.length).setValues([entete]).setFontWeight('bold');
     f.setFrozenRows(1);
+  } else {
+    // colonnes apparues dans une nouvelle version (ex. « Photo ») : ajoutées au bout, rien n'est déplacé
+    const n = Math.max(f.getLastColumn(), 1), titres = f.getRange(1, 1, 1, n).getValues()[0].map(x => String(x).trim());
+    const manque = entete.filter(t => titres.indexOf(t) < 0);
+    if (manque.length) f.getRange(1, n + 1, 1, manque.length).setValues([manque]).setFontWeight('bold');
   }
   return f;
 }

@@ -33,7 +33,12 @@ const F = [ // nom, marque, taille, payé, visé, vendu, frais, statut, achat (j
   ['Pull camionneur', 'Tommy Hilfiger', 'M', 13, 28, null, null, 'ligne', 6, 4, null, null, null],
   ['Pull ras du cou', '', 'S', 5.99, null, null, null, 'poster', 3, null, null, null, null],
   ['Sweat zippé gris', '', 'M', 7.5, null, null, null, 'poster', 3, null, null, null, null],
-  ['Pull à côtes', '', 'M', 8, null, null, null, 'poster', 0, null, null, null, null]
+  ['Pull à côtes', '', 'M', 8, null, null, null, 'poster', 0, null, null, null, null],
+  // ventes plus anciennes, pour remplir le graphique des 6 derniers mois
+  ['Polo piqué', 'Lacoste', 'L', 10, 25, 24, 0.5, 'termine', 80, 78, 65, 64, 60],
+  ['Chemise oxford', 'Ralph Lauren', 'M', 9, 24, 22, 0.5, 'termine', 110, 105, 95, 94, 90],
+  ['Pull zippé', 'Celio', 'L', 12, 20, 11, 0.5, 'termine', 140, 135, 125, 124, 120],
+  ['Sweat logo', 'Tommy Hilfiger', 'XL', 8, 20, 19, 0, 'termine', 170, 165, 150, 149, 145]
 ];
 if (!VIDE) {
   const ops = F.map((x, i) => {

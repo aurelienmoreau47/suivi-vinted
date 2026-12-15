@@ -97,17 +97,87 @@ input[type=text],input[type=date],input[type=search],input:not([type]){width:100
 .tab td{text-align:right;padding:9px 0 9px 6px;border-top:1px solid var(--line)}
 .tab td:first-child{font-weight:600}
 .nav{position:fixed;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--line);z-index:6;padding-bottom:env(safe-area-inset-bottom,0px)}
-.nav-in{display:grid;grid-template-columns:1fr 1fr 1.2fr 1fr;align-items:center;height:64px}
+.nav-in{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;align-items:center;height:64px}
 .nav button{background:none;border:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:0;font-size:12px;font-weight:600;color:var(--muted);height:100%}
 .nav button.on{color:var(--brand-txt)}
 .nav svg{width:24px;height:24px}
-.nav .plus,.nav .plus.on{background:var(--accent);color:#2B1A02;border-radius:14px;height:48px;margin:0 6px;flex-direction:row;justify-content:center;gap:6px;font-size:15px;font-weight:700}
+/* Bouton Ajouter : rond orange qui dépasse au-dessus de la barre, libellé aligné avec les autres onglets */
+.nav .plus{position:relative;padding-top:26px}
+.nav .rond{position:absolute;left:50%;top:-14px;transform:translateX(-50%);width:46px;height:46px;border-radius:50%;background:var(--accent);color:#2B1A02;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 4px var(--surface),0 4px 10px rgba(0,0,0,.25)}
+.nav .rond svg{width:24px;height:24px}
 .voile{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:20;display:flex;align-items:flex-end;justify-content:center}
 .feuille{background:var(--bg);width:100%;max-width:560px;border-radius:18px 18px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom,0px));max-height:92vh;overflow-y:auto}
 .feuille h3{margin:0 0 12px;font-size:20px}
 .toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 64px);transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:999px;font-weight:600;z-index:30;max-width:90vw;text-align:center}
 .recap{background:var(--ok-pale);color:var(--ok-ink);border-radius:12px;padding:10px 14px;font-weight:600}
 .err{background:var(--bad-pale);color:var(--bad-ink);border-radius:12px;padding:10px 14px}
+/* Bandeau de l'accueil : plus-value du mois et graphique des 6 derniers mois */
+.hero{background:radial-gradient(circle at 105% -10%,rgba(255,255,255,.16),transparent 55%),radial-gradient(circle at -10% 120%,rgba(227,155,58,.22),transparent 50%),var(--brand);color:#fff;border-radius:18px;padding:18px 18px 14px;display:flex;flex-direction:column;gap:2px}
+.hero .k{font-size:14px;font-weight:600;opacity:.85}
+.hero .v{font-size:42px;font-weight:800;line-height:1.05;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.hero .v.neg{color:#FFB9AE}
+.hero .s{font-size:14px;opacity:.85}
+.barres{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-top:14px;align-items:end}
+.barre{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}
+.barre .m{font-size:12px;opacity:.8;font-weight:600}
+.barre .x{font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;opacity:.9}
+.zone{width:100%;display:flex;flex-direction:column}
+.zone .h{display:flex;align-items:flex-end;justify-content:center}
+.zone .b{display:flex;align-items:flex-start;justify-content:center;border-top:1px solid rgba(255,255,255,.35)}
+.zone i{display:block;width:70%;max-width:34px;background:rgba(255,255,255,.55);border-radius:6px 6px 2px 2px;min-height:2px}
+.zone .b i{background:#FFB9AE;border-radius:2px 2px 6px 6px}
+.barre.ce .zone i{background:var(--accent)}
+.barre.ce .m{opacity:1}
+/* Icônes des étapes */
+.ico{display:inline-flex;align-items:center;justify-content:center;flex:none;width:34px;height:34px;border-radius:10px}
+.ico svg{width:20px;height:20px}
+.tile{position:relative}
+.tile .haut{display:flex;justify-content:space-between;align-items:flex-start;gap:4px}
+/* Frise d'étapes de la fiche */
+.frise{display:grid;grid-template-columns:repeat(5,1fr);margin-top:14px}
+.fr{display:flex;flex-direction:column;align-items:center;text-align:center;position:relative;gap:4px;min-width:0}
+.fr::before{content:"";position:absolute;top:17px;right:50%;width:100%;height:3px;background:var(--line);z-index:0}
+.fr:first-child::before{display:none}
+.fr.fait::before{background:var(--c)}
+.fr .p{position:relative;z-index:1;width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--surface);border:2px solid var(--ctl);color:var(--muted)}
+.fr .p svg{width:18px;height:18px}
+.fr.fait .p{background:var(--c);border-color:var(--c);color:var(--pill-ink)}
+.fr.ici .p{box-shadow:0 0 0 5px color-mix(in srgb,var(--c) 25%,transparent)}
+.fr .n{font-size:12px;font-weight:700;color:var(--muted);line-height:1.15}
+.fr.fait .n{color:var(--fg)}
+.fr .d{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;min-height:13px}
+/* Liste : pastille de la marque, prix et plus-value */
+.av{flex:none;width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;color:#fff;text-transform:uppercase}
+.av.sans{background:var(--chip);color:var(--muted)}
+.av.sans svg{width:20px;height:20px}
+.ligne .d b{font-size:18px}
+.gain{display:inline-block;margin-top:3px;font-size:13px;font-weight:800;padding:1px 8px;border-radius:999px;background:var(--ok-pale);color:var(--ok-ink)}
+.gain.neg{background:var(--bad-pale);color:var(--bad-ink)}
+/* Photos des articles */
+.vig{flex:none;width:44px;height:44px;border-radius:12px;overflow:hidden;background:var(--chip)}
+.vig img,.photo-g img{display:block;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .25s}
+.vig.ok img,.photo-g.ok img{opacity:1}
+.photo-g{position:relative;height:280px;border-radius:16px;overflow:hidden;background:var(--chip)}
+.photo-g .chg{position:absolute;right:10px;bottom:10px;display:flex;align-items:center;gap:6px;border:0;border-radius:999px;padding:8px 14px;background:rgba(0,0,0,.55);color:#fff;font-weight:700;font-size:14px}
+.photo-g .chg svg,.btn-photo svg{width:20px;height:20px}
+.btn-photo{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:52px;border:2px dashed var(--ctl);border-radius:12px;background:none;color:var(--brand-txt);font-weight:700;font-size:16px}
+.btn-photo small{font-weight:400;color:var(--muted)}
+.photo-aj{display:flex;align-items:center;gap:10px}
+.photo-aj img{width:56px;height:56px;border-radius:10px;object-fit:cover}
+.photo-aj span{flex:1;font-weight:600}
+.photo-aj .btn{width:auto;padding:0 6px}
+/* Petites animations */
+.tile,.ligne,.btn,.chip,.alerte,.nav button,.tailles button,.sync,.btn-photo,.chg{transition:transform .12s ease,filter .12s ease}
+.tile:active,.ligne:active,.btn:active,.chip:active,.alerte:active,.nav button:active,.tailles button:active,.sync:active,.btn-photo:active,.chg:active{transform:scale(.96);filter:brightness(.95)}
+.voile{animation:fondu .22s ease-out}
+.feuille{animation:monte .3s cubic-bezier(.2,.8,.25,1)}
+.anim .zone .h i{animation:pousse .7s cubic-bezier(.2,.8,.25,1) both;transform-origin:bottom}
+.anim .zone .b i{animation:pousse .7s cubic-bezier(.2,.8,.25,1) both;transform-origin:top}
+.anim .barre:nth-child(2) i{animation-delay:.05s}.anim .barre:nth-child(3) i{animation-delay:.1s}.anim .barre:nth-child(4) i{animation-delay:.15s}.anim .barre:nth-child(5) i{animation-delay:.2s}.anim .barre:nth-child(6) i{animation-delay:.25s}
+@keyframes fondu{from{opacity:0}}
+@keyframes monte{from{transform:translateY(100%)}}
+@keyframes pousse{from{transform:scaleY(0)}}
+@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
@@ -119,11 +189,12 @@ input[type=text],input[type=date],input[type=search],input:not([type]){width:100
 <nav class="nav" id="nav"><div class="wrap nav-in">
   <button data-go="#accueil" data-n="accueil"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Accueil</button>
   <button data-go="#liste" data-n="liste"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>Articles</button>
-  <button data-go="#ajout" data-n="ajout" class="plus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>Ajouter</button>
+  <button data-go="#ajout" data-n="ajout" class="plus"><span class="rond"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>Ajouter</button>
   <button data-go="#marques" data-n="marques"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>Marques</button>
 </div></nav>
 <div id="feuille"></div>
 <div id="toast" class="toast" hidden></div>
+<input type="file" id="prise" accept="image/*" hidden>
 <script src="app.js"></script>
 </body>
 </html>
