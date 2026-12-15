@@ -1,0 +1,455 @@
+'use strict';
+// Suivi Noz Vinted. Tout ce qui est saisi est gardé dans le téléphone tout de suite (ça marche sans réseau chez Noz),
+// puis envoyé au Google Sheet dès que ça capte. Le Sheet répond « reçu » changement par changement.
+
+const URL_SCRIPT_EN_LIGNE = 'https://script.google.com/macros/s/AKfycbzeQvWj5CJ8F9Aof4np8ku_PEFyjVRfp_LY_yP_-mBIgBFFEYKIpSvLljRdPd4NsfwQ/exec'; // adresse /exec du script Google (voir README)
+const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+const URL_SCRIPT = LOCAL ? location.origin + '/exec' : URL_SCRIPT_EN_LIGNE;
+const K_CLE = 'sv-cle', K_ETAT = 'sv-etat';
+const JOURS_ALERTE = 30;
+const ETAPES = ['poster', 'ligne', 'envoyer', 'envoye', 'termine'];
+const NOMS = { poster: 'À poster', ligne: 'En ligne', envoyer: 'À envoyer', envoye: 'Envoyé', termine: 'Terminé' };
+const DATE_DE = { poster: 'achete', ligne: 'poste', envoyer: 'vendu', envoye: 'envoye', termine: 'termine' }; // date d'entrée dans chaque étape
+const QUAND = { achete: 'Acheté chez Noz', poste: 'Mis en ligne', vendu: 'Vendu', envoye: 'Colis envoyé', termine: 'Argent reçu' };
+const BOUTON = { poster: 'Je l’ai mis en ligne', ligne: 'Vendu !', envoyer: 'Colis envoyé', envoye: 'Argent reçu' };
+const VENDUS = ['envoyer', 'envoye', 'termine'];
+const TAILLES = ['XS', 'S', 'M', 'L', 'XL'];
+const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+
+// ---------- stockage du téléphone
+const lire = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
+const ecrire = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
+
+function lireCle() {
+  const u = new URL(location.href), k = u.searchParams.get('k');
+  if (k) {
+    ecrire(K_CLE, k);
+    u.searchParams.delete('k');
+    history.replaceState(null, '', u.pathname + u.search + u.hash); // la clé ne reste pas dans la barre d'adresse
+    return k;
+  }
+  return lire(K_CLE, null);
+}
+const CLE = lireCle();
+const ET = Object.assign({ articles: {}, file: [], synchro: 0 }, lire(K_ETAT, {}));
+const sauver = () => ecrire(K_ETAT, ET);
+const V = { enCours: false, horsLigne: false, erreur: null, feuille: null, taille: '', dernierAjout: [] };
+
+// ---------- petits outils
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const p2 = n => String(n).padStart(2, '0');
+const aujourdhui = () => { const d = new Date(); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()); };
+const jourFR = iso => iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : '';
+const jourCourt = iso => iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '';
+const ecartJours = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+const vide = x => x == null || x === '' || (typeof x === 'number' && isNaN(x));
+function euros(x, signe) {
+  if (vide(x)) return '–';
+  const n = Math.round(Number(x) * 100) / 100;
+  const t = Math.abs(n).toLocaleString('fr-FR', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 }) + ' €';
+  return (n < 0 ? '−' : (signe && n > 0 ? '+' : '')) + t;
+}
+const fois = x => vide(x) ? '–' : '×' + (Math.round(x * 10) / 10).toLocaleString('fr-FR');
+const classePV = x => vide(x) ? '' : (x >= 0 ? 'pos' : 'neg');
+function nombre(s) {
+  if (s == null) return null;
+  const t = String(s).replace(/\s|€/g, '').replace(',', '.');
+  if (t === '') return null;
+  const n = Number(t);
+  return isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : NaN;
+}
+const nouvelId = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const couleur = s => 'var(--s-' + s + ')';
+const pill = s => '<span class="pill" style="background:' + couleur(s) + '">' + esc(NOMS[s] || s) + '</span>';
+const pluriel = (n, mot, motPl) => n + ' ' + (n > 1 ? (motPl || mot + 's') : mot);
+
+// ---------- calculs
+const actifs = () => Object.values(ET.articles).filter(a => a && a.statut !== 'supprime');
+const estVendu = a => VENDUS.includes(a.statut) && !vide(a.prixVendu);
+function calc(a) {
+  const v = estVendu(a);
+  return {
+    pv: v ? a.prixVendu - (a.prixPaye || 0) - (a.frais || 0) : null,
+    mult: v && a.prixPaye > 0 ? a.prixVendu / a.prixPaye : null,
+    multVise: !vide(a.prixVise) && a.prixPaye > 0 ? a.prixVise / a.prixPaye : null,
+    jours: v && a.poste && a.vendu ? ecartJours(a.poste, a.vendu) : null,
+    enLigne: a.statut === 'ligne' && a.poste ? ecartJours(a.poste, aujourdhui()) : null
+  };
+}
+const enAlerte = a => { const j = calc(a).enLigne; return j != null && j > JOURS_ALERTE; };
+const moyenne = l => l.length ? l.reduce((s, x) => s + x, 0) / l.length : null;
+const marquesConnues = () => [...new Set(actifs().map(a => (a.marque || '').trim()).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'fr'));
+
+// ---------- changements : gardés tout de suite, envoyés ensuite
+function enregistrer(a, quoi) {
+  a = Object.assign({}, a, { modifie: Date.now() });
+  ET.articles[a.id] = a;
+  ET.file.push({ op: nouvelId('o'), quoi: quoi, a: JSON.parse(JSON.stringify(a)) });
+  sauver();
+  synchro();
+  return a;
+}
+function changer(id, ch, quoi) { return enregistrer(Object.assign({}, ET.articles[id], ch), quoi); }
+
+let minuterie = null;
+async function synchro() {
+  if (!URL_SCRIPT || !CLE || V.enCours) { rendreSync(); return; }
+  V.enCours = true; rendreSync();
+  const envoi = ET.file.slice(0, 40);
+  let encore = false;
+  try {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 25000);
+    const r = await fetch(URL_SCRIPT, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ k: CLE, action: 'envoyer', ops: envoi }), signal: ctl.signal });
+    clearTimeout(t);
+    const o = await r.json();
+    if (!o.ok) throw new Error(o.erreur === 'cle' ? 'Lien refusé par le Sheet : rouvre ton lien d’installation.' : (o.erreur || 'réponse inattendue'));
+    const recus = new Set(o.recus || []);
+    ET.file = ET.file.filter(x => !recus.has(x.op));
+    // Le Sheet fait foi, sauf pour les articles qui ont encore un changement à envoyer
+    const attente = new Set(ET.file.map(x => x.a.id));
+    const neuf = {};
+    (o.articles || []).forEach(a => { neuf[a.id] = attente.has(a.id) && ET.articles[a.id] ? ET.articles[a.id] : a; });
+    attente.forEach(id => { if (!neuf[id] && ET.articles[id]) neuf[id] = ET.articles[id]; });
+    ET.articles = neuf; ET.synchro = Date.now();
+    V.horsLigne = false; V.erreur = null;
+    sauver();
+    encore = ET.file.length > 0 && recus.size > 0;
+  } catch (e) {
+    V.horsLigne = !navigator.onLine || e.name === 'AbortError' || e instanceof TypeError;
+    V.erreur = V.horsLigne ? null : String(e.message || e);
+  }
+  V.enCours = false;
+  rendreSync();
+  if (!V.feuille && ['accueil', 'liste', 'marques', 'fiche'].includes(route().ecran)) rendre(); // jamais pendant une saisie
+  if (encore) synchro();
+}
+function relancer() { clearInterval(minuterie); minuterie = setInterval(() => { if (ET.file.length) synchro(); }, 30000); }
+
+function rendreSync() {
+  const b = $('#sync'), n = ET.file.length;
+  b.classList.toggle('att', n > 0 || !!V.erreur);
+  if (!URL_SCRIPT) b.textContent = 'Essai, pas relié';
+  else if (!CLE) b.textContent = 'Lien manquant';
+  else if (V.enCours) b.textContent = 'Envoi…';
+  else if (V.erreur) b.textContent = 'Problème d’envoi';
+  else if (n) b.textContent = pluriel(n, 'changement') + ' à envoyer';
+  else b.textContent = 'Tout est envoyé ✓';
+}
+function expliquerSync() {
+  const n = ET.file.length;
+  let t;
+  if (!URL_SCRIPT) t = 'Version d’essai : les articles restent dans ce téléphone, rien ne part dans un Google Sheet.';
+  else if (!CLE) t = 'Ouvre une fois ton lien d’installation (celui qui finit par ?k=…) pour relier l’appli à ton Google Sheet.';
+  else if (V.erreur) t = V.erreur;
+  else if (n) t = (V.horsLigne ? 'Pas de réseau : ' : '') + pluriel(n, 'changement') + ' gardé' + (n > 1 ? 's' : '') + ' dans le téléphone, envoi automatique dès que ça capte.';
+  else t = 'Tout est dans le Google Sheet' + (ET.synchro ? ' (dernier envoi à ' + new Date(ET.synchro).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + ')' : '') + '.';
+  toast(t, 4000);
+  if (URL_SCRIPT && CLE) synchro();
+}
+
+// ---------- navigation (le bouton retour d'Android marche)
+function route() {
+  const h = decodeURIComponent(location.hash.slice(1)), [e, x] = h.split('/');
+  if (e === 'fiche' && x && ET.articles[x]) return { ecran: 'fiche', id: x };
+  if (e === 'liste') return { ecran: 'liste', filtre: ETAPES.includes(x) || x === 'alerte' ? x : 'tous' };
+  if (e === 'ajout' || e === 'marques') return { ecran: e };
+  return { ecran: 'accueil' };
+}
+const aller = h => { if (location.hash !== h) location.hash = h; else rendre(); };
+
+function rendre() {
+  const r = route();
+  const ecrans = { accueil: ecranAccueil, liste: ecranListe, ajout: ecranAjout, marques: ecranMarques, fiche: ecranFiche };
+  const titres = { accueil: 'Reventes', liste: 'Articles', ajout: 'Ajout chez Noz', marques: 'Par marque', fiche: 'Article' };
+  $('#titre').textContent = r.ecran === 'fiche' ? ET.articles[r.id].nom || 'Article' : titres[r.ecran];
+  $('#retour').hidden = r.ecran !== 'fiche';
+  document.querySelectorAll('#nav [data-n]').forEach(b => b.classList.toggle('on', b.dataset.n === r.ecran));
+  $('#app').innerHTML = ecrans[r.ecran](r);
+  if (r.ecran === 'ajout') brancherAjout();
+  rendreSync();
+}
+
+// ---------- écran Accueil
+function ecranAccueil() {
+  const l = actifs(), par = {};
+  ETAPES.forEach(s => { par[s] = l.filter(a => a.statut === s); });
+  const vendus = l.filter(estVendu);
+  const mois = aujourdhui().slice(0, 7);
+  const duMois = vendus.filter(a => (a.vendu || '').slice(0, 7) === mois);
+  const somme = arr => arr.reduce((s, a) => s + calc(a).pv, 0);
+  const stock = par.poster.concat(par.ligne);
+  const immo = stock.reduce((s, a) => s + (a.prixPaye || 0), 0);
+  const alertes = par.ligne.filter(enAlerte);
+  const aRecevoir = par.envoyer.concat(par.envoye).reduce((s, a) => s + (a.prixVendu || 0), 0);
+  const multMoy = moyenne(duMois.map(a => calc(a).mult).filter(x => x != null));
+  const premier = l.map(a => a.achete).filter(Boolean).sort()[0];
+
+  if (!l.length) return '<div class="card vide"><p><b>Aucun article pour l’instant.</b></p><p>Chez Noz, appuie sur « Ajouter » : le nom, la taille et le prix payé suffisent.</p><button class="btn acc" data-go="#ajout">Ajouter un premier article</button></div>';
+
+  const tuile = s => '<button class="tile' + ((s === 'envoyer' || s === 'poster') && par[s].length ? ' chaud' : '') + '" data-go="#liste/' + s + '">'
+    + '<span class="n">' + par[s].length + '</span><span class="l"><span class="dot" style="background:' + couleur(s) + '"></span>' + NOMS[s] + '</span></button>';
+  return '<div class="grid5">' + ETAPES.map(tuile).join('')
+    + '<button class="tile tous" data-go="#liste/tous"><span class="n">' + l.length + '</span><span class="l">Tous les articles</span></button></div>'
+    + (alertes.length ? '<button class="alerte" data-go="#liste/alerte">⚠<span>' + pluriel(alertes.length, 'article') + ' en ligne depuis plus de ' + JOURS_ALERTE + ' jours</span>›</button>' : '')
+    + '<div class="card"><div class="k-l">Plus-value de ' + MOIS[new Date().getMonth()] + '</div>'
+    + '<div class="big ' + classePV(duMois.length ? somme(duMois) : null) + '">' + (duMois.length ? euros(somme(duMois), true) : '0 €') + '</div>'
+    + '<div class="sub">' + (duMois.length ? pluriel(duMois.length, 'vente') + ' · multiple moyen ' + fois(multMoy) : 'Pas encore de vente ce mois-ci') + '</div></div>'
+    + '<div class="duo"><div class="card"><div class="k-l">Plus-value totale</div><div class="big ' + classePV(vendus.length ? somme(vendus) : null) + '" style="font-size:24px">' + (vendus.length ? euros(somme(vendus), true) : '0 €') + '</div>'
+    + '<div class="sub">' + pluriel(vendus.length, 'vente') + (premier ? ' depuis le ' + jourCourt(premier) : '') + '</div></div>'
+    + '<div class="card"><div class="k-l">Argent immobilisé</div><div class="big" style="font-size:24px">' + euros(immo) + '</div>'
+    + '<div class="sub">dans ' + pluriel(stock.length, 'article') + ' pas encore vendu' + (stock.length > 1 ? 's' : '') + '</div></div></div>'
+    + (aRecevoir ? '<div class="sub" style="text-align:center">' + euros(aRecevoir) + ' de ventes pas encore reçues sur ton porte-monnaie Vinted</div>' : '');
+}
+
+// ---------- écran Liste
+function ecranListe(r) {
+  const l = actifs(), f = r.filtre;
+  const compte = s => l.filter(a => a.statut === s).length;
+  let choix = f === 'tous' ? l : f === 'alerte' ? l.filter(enAlerte) : l.filter(a => a.statut === f);
+  if (f === 'ligne' || f === 'alerte') choix.sort((a, b) => (a.poste || '9').localeCompare(b.poste || '9')); // les plus anciens en haut
+  else choix.sort((a, b) => (b.modifie || 0) - (a.modifie || 0));
+  const chips = [['tous', 'Tous ' + l.length]].concat(ETAPES.map(s => [s, NOMS[s] + ' ' + compte(s)]));
+  if (l.some(enAlerte)) chips.splice(3, 0, ['alerte', '⚠ +' + JOURS_ALERTE + ' j']);
+  return '<div class="chips">' + chips.map(c => '<button class="chip' + (c[0] === f ? ' on' : '') + '" data-rep="#liste/' + c[0] + '">' + esc(c[1]) + '</button>').join('') + '</div>'
+    + (choix.length ? '<div class="liste">' + choix.map(ligneArticle).join('') + '</div>' : '<div class="vide">Aucun article ici.</div>');
+}
+function ligneArticle(a) {
+  const c = calc(a);
+  const det = [a.marque, a.taille].filter(Boolean).join(' · ');
+  let droite;
+  if (estVendu(a)) droite = '<b>' + euros(a.prixVendu) + '</b><div class="sub ' + classePV(c.pv) + '">' + euros(c.pv, true) + '</div>';
+  else droite = '<b>' + euros(a.prixPaye) + '</b><div class="sub">' + (vide(a.prixVise) ? 'payé' : 'visé ' + euros(a.prixVise)) + '</div>';
+  return '<button class="ligne" data-go="#fiche/' + esc(a.id) + '"><div class="g"><div class="t">' + esc(a.nom || 'Sans nom') + '</div>'
+    + '<div class="sub">' + pill(a.statut) + (det ? ' ' + esc(det) : '') + '</div>'
+    + (enAlerte(a) ? '<span class="warn">En ligne depuis ' + c.enLigne + ' jours</span>' : '') + '</div>'
+    + '<div class="d">' + droite + '</div></button>';
+}
+
+// ---------- écran Ajout rapide
+function ecranAjout() {
+  const recap = V.dernierAjout.length
+    ? '<div class="recap">Ajouté' + (V.dernierAjout.length > 1 ? 's' : '') + ' : ' + pluriel(V.dernierAjout.length, 'article') + ' pour ' + euros(V.dernierAjout.reduce((s, a) => s + (a.prixPaye || 0), 0)) + '. Tu peux enchaîner.</div>' : '';
+  return recap + '<form id="f-ajout" class="card" autocomplete="off">'
+    + '<label class="f">Article<input name="nom" required placeholder="Pull col rond laine" enterkeyhint="next"></label>'
+    + '<div class="f"><label class="f" for="taille-autre">Taille</label><div class="tailles">'
+    + TAILLES.map(t => '<button type="button" data-taille="' + t + '" class="' + (V.taille === t ? 'on' : '') + '">' + t + '</button>').join('')
+    + '<input id="taille-autre" name="tailleAutre" placeholder="Autre" value="' + (TAILLES.includes(V.taille) ? '' : esc(V.taille)) + '"></div></div>'
+    + '<label class="f">Prix payé chez Noz<div class="euro"><input name="prix" inputmode="decimal" required placeholder="8,99" enterkeyhint="done"></div></label>'
+    + '<div class="aide" id="aide-x2">Règle ×2 : à revendre au moins le double.</div>'
+    + '<div class="err" id="err-ajout" hidden></div>'
+    + '<button class="btn acc">Ajouter (à poster)</button></form>'
+    + '<p class="sub" style="text-align:center;margin:0">La marque et le prix visé se notent au moment de la mise en ligne.</p>';
+}
+function brancherAjout() {
+  const f = $('#f-ajout'), prix = f.prix, aide = $('#aide-x2');
+  prix.addEventListener('input', () => {
+    const n = nombre(prix.value);
+    aide.textContent = n > 0 ? 'Règle ×2 : à revendre au moins ' + euros(n * 2) + '.' : 'Règle ×2 : à revendre au moins le double.';
+  });
+  f.tailleAutre.addEventListener('input', () => { V.taille = f.tailleAutre.value.trim(); f.querySelectorAll('[data-taille]').forEach(b => b.classList.remove('on')); });
+  f.addEventListener('submit', ev => {
+    ev.preventDefault();
+    const n = nombre(prix.value), nom = f.nom.value.trim(), err = $('#err-ajout');
+    if (!nom) { err.textContent = 'Donne un nom à l’article.'; err.hidden = false; return; }
+    if (n == null || isNaN(n)) { err.textContent = 'Prix payé : un nombre, par exemple 8,99.'; err.hidden = false; return; }
+    const a = enregistrer({ id: nouvelId('a'), nom, marque: '', taille: V.taille, statut: 'poster', prixPaye: n, prixVise: null, prixVendu: null, frais: null, achete: aujourdhui(), poste: null, vendu: null, envoye: null, termine: null, note: '' }, 'ajout');
+    V.dernierAjout.push(a);
+    toast('« ' + nom + ' » ajouté, à poster');
+    rendre();
+    $('#f-ajout').nom.focus();
+  });
+}
+
+// ---------- écran Fiche article
+function ecranFiche(r) {
+  const a = ET.articles[r.id], c = calc(a), i = ETAPES.indexOf(a.statut);
+  const suivant = BOUTON[a.statut];
+  const chiffres = [
+    ['Prix payé', euros(a.prixPaye)],
+    ['Prix visé', euros(a.prixVise) + (c.multVise ? ' <span class="sub">' + fois(c.multVise) + '</span>' : '')],
+    ['Prix vendu', euros(estVendu(a) ? a.prixVendu : null)],
+    ['Frais', euros(a.frais)],
+    ['Plus-value', '<span class="' + classePV(c.pv) + '">' + euros(c.pv, true) + '</span>'],
+    ['Multiple', fois(c.mult)]
+  ];
+  if (c.jours != null) chiffres.push(['Vendu en', pluriel(c.jours, 'jour')]);
+  if (c.enLigne != null) chiffres.push(['En ligne depuis', '<span class="' + (enAlerte(a) ? 'neg' : '') + '">' + pluriel(c.enLigne, 'jour') + '</span>']);
+  const etapes = ETAPES.map((s, k) => {
+    const d = a[DATE_DE[s]];
+    return '<li class="' + (k <= i ? 'fait' : '') + '"><span class="dot" style="background:' + (k <= i ? couleur(s) : 'var(--ctl)') + '"></span><span class="q">' + QUAND[DATE_DE[s]] + '</span><span class="x">' + (d ? jourFR(d) : '') + '</span></li>';
+  }).join('');
+  return '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px">'
+    + '<div>' + pill(a.statut) + '</div><div class="sub">' + esc([a.marque, a.taille].filter(Boolean).join(' · ') || 'Marque à noter') + '</div></div>'
+    + (enAlerte(a) ? '<p class="warn" style="margin:10px 0 0">En ligne depuis plus de ' + JOURS_ALERTE + ' jours : baisser le prix ?</p>' : '') + '</div>'
+    + (suivant ? '<button class="btn acc" data-etape="' + esc(a.id) + '">' + suivant + '</button>' : '<div class="recap">Vente terminée, argent reçu.</div>')
+    + '<div class="card chiffres">' + chiffres.map(x => '<div><span class="k-l">' + x[0] + '</span><b>' + x[1] + '</b></div>').join('') + '</div>'
+    + '<div class="card"><ul class="etapes">' + etapes + '</ul></div>'
+    + (a.note ? '<div class="card"><span class="k-l">Note</span><div>' + esc(a.note) + '</div></div>' : '')
+    + '<button class="btn sec" data-modif="' + esc(a.id) + '">Modifier</button>'
+    + (i > 0 ? '<button class="btn lien" data-arriere="' + esc(a.id) + '">Revenir à « ' + NOMS[ETAPES[i - 1]] + ' »</button>' : '')
+    + '<button class="btn dan" data-suppr="' + esc(a.id) + '">Supprimer cet article</button>';
+}
+
+function etapeSuivante(id) {
+  const a = ET.articles[id];
+  if (a.statut === 'poster') return ouvrirFeuille('poster', id);
+  if (a.statut === 'ligne') return ouvrirFeuille('vendu', id);
+  const s = ETAPES[ETAPES.indexOf(a.statut) + 1];
+  if (!s) return;
+  changer(id, { statut: s, [DATE_DE[s]]: aujourdhui() }, NOMS[s]);
+  toast(NOMS[s] + ' ✓');
+  rendre();
+}
+function etapeArriere(id) {
+  const a = ET.articles[id], i = ETAPES.indexOf(a.statut);
+  if (i <= 0) return;
+  changer(id, { statut: ETAPES[i - 1], [DATE_DE[a.statut]]: null }, 'retour à ' + NOMS[ETAPES[i - 1]]);
+  toast('Revenu à « ' + NOMS[ETAPES[i - 1]] + ' »');
+  rendre();
+}
+
+// ---------- écran Par marque
+function ecranMarques() {
+  const l = actifs(), g = {};
+  l.forEach(a => { const m = (a.marque || '').trim() || 'Marque pas notée'; (g[m] = g[m] || []).push(a); });
+  const lignes = Object.keys(g).map(m => {
+    const v = g[m].filter(estVendu);
+    return { m, achats: g[m].length, vendus: v.length, prix: moyenne(v.map(a => a.prixVendu)), pv: moyenne(v.map(a => calc(a).pv)), mult: moyenne(v.map(a => calc(a).mult).filter(x => x != null)), jours: moyenne(v.map(a => calc(a).jours).filter(x => x != null)) };
+  }).sort((x, y) => y.vendus - x.vendus || y.achats - x.achats || x.m.localeCompare(y.m, 'fr'));
+  if (!lignes.length) return '<div class="vide">Les marques apparaissent ici une fois les articles mis en ligne.</div>';
+  const td = x => '<td>' + x + '</td>';
+  return '<div class="card" style="padding-inline:12px"><table class="tab"><thead><tr><th>Marque</th><th>Vendus</th><th>Prix de vente moyen</th><th>Plus-value moyenne</th><th>Délai moyen</th></tr></thead><tbody>'
+    + lignes.map(x => '<tr><td>' + esc(x.m) + '<div class="sub" style="font-weight:400">' + pluriel(x.achats, 'acheté') + (x.mult != null ? ' · ' + fois(x.mult) : '') + '</div></td>'
+      + td(x.vendus) + td(euros(x.prix)) + '<td class="' + classePV(x.pv) + '">' + euros(x.pv, true) + '</td>' + td(x.jours == null ? '–' : Math.round(x.jours) + ' j') + '</tr>').join('')
+    + '</tbody></table></div>'
+    + '<p class="sub" style="margin:0">Ce sont tes vrais prix de vente, pas les prix demandés sur Vinted. Délai : de la mise en ligne à la vente.</p>';
+}
+
+// ---------- feuilles (fenêtres du bas)
+function ouvrirFeuille(type, id) {
+  V.feuille = { type, id };
+  history.pushState({ feuille: 1 }, '');
+  rendreFeuille();
+}
+const fermerFeuille = () => { if (V.feuille) history.back(); };
+window.addEventListener('popstate', () => { if (V.feuille) { V.feuille = null; rendreFeuille(); rendre(); } });
+
+function champPrix(nom, titre, val, aide) {
+  return '<label class="f">' + titre + (aide ? ' <small>' + aide + '</small>' : '') + '<div class="euro"><input name="' + nom + '" inputmode="decimal" value="' + (vide(val) ? '' : String(val).replace('.', ',')) + '"></div></label>';
+}
+const champDate = (nom, titre, val) => '<label class="f">' + titre + '<input type="date" name="' + nom + '" value="' + esc(val || '') + '"></label>';
+const listeMarques = () => '<datalist id="marques">' + marquesConnues().map(m => '<option value="' + esc(m) + '">').join('') + '</datalist>';
+
+function rendreFeuille() {
+  const z = $('#feuille'), F = V.feuille;
+  if (!F) { z.innerHTML = ''; document.body.style.overflow = ''; return; }
+  const a = ET.articles[F.id];
+  let h = '';
+  if (F.type === 'poster') {
+    h = '<h3>Mise en ligne sur Vinted</h3><form id="f-feuille">'
+      + '<label class="f">Marque<input name="marque" list="marques" value="' + esc(a.marque) + '" placeholder="Tommy Hilfiger"></label>' + listeMarques()
+      + champPrix('prixVise', 'Prix demandé sur Vinted', vide(a.prixVise) ? a.prixPaye * 2 : a.prixVise, 'payé ' + euros(a.prixPaye))
+      + champDate('poste', 'Mis en ligne le', aujourdhui())
+      + '<div class="err" id="err-f" hidden></div><button class="btn acc">C’est en ligne</button><button type="button" class="btn lien" data-fermer>Annuler</button></form>';
+  } else if (F.type === 'vendu') {
+    h = '<h3>Vendu !</h3><form id="f-feuille">'
+      + champPrix('prixVendu', 'Prix de vente', vide(a.prixVendu) ? a.prixVise : a.prixVendu, 'ce que tu touches')
+      + champPrix('frais', 'Frais', a.frais, 'emballage, etc. (facultatif)')
+      + champDate('vendu', 'Vendu le', aujourdhui())
+      + '<div class="recap" id="apercu-pv"></div>'
+      + '<div class="err" id="err-f" hidden></div><button class="btn acc">Enregistrer la vente</button><button type="button" class="btn lien" data-fermer>Annuler</button></form>';
+  } else if (F.type === 'modif') {
+    h = '<h3>Modifier</h3><form id="f-feuille">'
+      + '<label class="f">Article<input name="nom" value="' + esc(a.nom) + '" required></label>'
+      + '<label class="f">Marque<input name="marque" list="marques" value="' + esc(a.marque) + '"></label>' + listeMarques()
+      + '<label class="f">Taille<input name="taille" value="' + esc(a.taille) + '"></label>'
+      + champPrix('prixPaye', 'Prix payé', a.prixPaye) + champPrix('prixVise', 'Prix visé', a.prixVise)
+      + (VENDUS.includes(a.statut) ? champPrix('prixVendu', 'Prix vendu', a.prixVendu) : '') + champPrix('frais', 'Frais', a.frais)
+      + ETAPES.slice(0, ETAPES.indexOf(a.statut) + 1).map(s => champDate(DATE_DE[s], QUAND[DATE_DE[s]] + ' le', a[DATE_DE[s]])).join('')
+      + '<label class="f">Note<input name="note" value="' + esc(a.note) + '" placeholder="taché au col, retouché…"></label>'
+      + '<div class="err" id="err-f" hidden></div><button class="btn">Enregistrer</button><button type="button" class="btn lien" data-fermer>Annuler</button></form>';
+  } else if (F.type === 'suppr') {
+    h = '<h3>Supprimer « ' + esc(a.nom) + ' » ?</h3><p>À utiliser pour une erreur de saisie. L’article disparaît de l’appli et reste noté « Supprimé » dans le Google Sheet.</p>'
+      + '<form id="f-feuille"><button class="btn" style="background:var(--bad-ink)">Supprimer</button><button type="button" class="btn lien" data-fermer>Annuler</button></form>';
+  }
+  z.innerHTML = '<div class="voile" data-voile><div class="feuille" role="dialog" aria-modal="true">' + h + '</div></div>';
+  document.body.style.overflow = 'hidden';
+  const f = $('#f-feuille');
+  const apercu = () => {
+    const p = $('#apercu-pv'); if (!p) return;
+    const v = nombre(f.prixVendu.value), fr = nombre(f.frais.value) || 0;
+    if (v == null || isNaN(v) || isNaN(fr)) { p.hidden = true; return; }
+    const pv = v - (a.prixPaye || 0) - fr;
+    p.hidden = false; p.className = pv >= 0 ? 'recap' : 'err';
+    p.textContent = 'Plus-value ' + euros(pv, true) + (a.prixPaye > 0 ? ' · ' + fois(v / a.prixPaye) : '');
+  };
+  if (F.type === 'vendu') { f.addEventListener('input', apercu); apercu(); }
+  f.addEventListener('submit', ev => { ev.preventDefault(); validerFeuille(F, f); });
+  const premier = f.querySelector('input'); if (premier && F.type !== 'modif') premier.focus();
+}
+
+function validerFeuille(F, f) {
+  const a = ET.articles[F.id], err = $('#err-f');
+  const prix = (nom, oblig) => { if (!f[nom]) return a[nom]; const n = nombre(f[nom].value); if ((oblig && n == null) || (n != null && isNaN(n))) throw new Error(nom); return n; };
+  const nomsChamps = { prixVise: 'le prix visé', prixVendu: 'le prix de vente', prixPaye: 'le prix payé', frais: 'les frais' };
+  try {
+    if (F.type === 'poster') {
+      changer(a.id, { marque: f.marque.value.trim(), prixVise: prix('prixVise'), poste: f.poste.value || aujourdhui(), statut: 'ligne' }, 'mis en ligne');
+      toast('En ligne ✓');
+    } else if (F.type === 'vendu') {
+      changer(a.id, { prixVendu: prix('prixVendu', true), frais: prix('frais'), vendu: f.vendu.value || aujourdhui(), statut: 'envoyer' }, 'vendu');
+      toast('Vendu ✓ Pense à envoyer le colis');
+    } else if (F.type === 'modif') {
+      const ch = { nom: f.nom.value.trim() || a.nom, marque: f.marque.value.trim(), taille: f.taille.value.trim(), note: f.note.value.trim(), prixPaye: prix('prixPaye', true), prixVise: prix('prixVise'), prixVendu: prix('prixVendu'), frais: prix('frais') };
+      ETAPES.slice(0, ETAPES.indexOf(a.statut) + 1).forEach(s => { const k = DATE_DE[s]; if (f[k]) ch[k] = f[k].value || a[k]; });
+      changer(a.id, ch, 'modifié');
+      toast('Modifié ✓');
+    } else if (F.type === 'suppr') {
+      changer(a.id, { statut: 'supprime' }, 'supprimé');
+      toast('Article supprimé');
+      V.feuille = null; rendreFeuille();
+      history.go(-2); // ferme la feuille et quitte la fiche
+      return;
+    }
+  } catch (e) {
+    err.textContent = 'Vérifie ' + (nomsChamps[e.message] || 'les montants') + ' : un nombre, par exemple 12,50.';
+    err.hidden = false;
+    return;
+  }
+  fermerFeuille();
+}
+
+// ---------- message bref
+let tToast = null;
+function toast(t, ms) {
+  const z = $('#toast'); z.textContent = t; z.hidden = false;
+  clearTimeout(tToast); tToast = setTimeout(() => { z.hidden = true; }, ms || 2200);
+}
+
+// ---------- clics
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('button, [data-voile]');
+  if (!b) return;
+  if (b.matches('[data-voile]')) { if (ev.target === b) fermerFeuille(); return; }
+  const d = b.dataset;
+  if (d.go) { if (d.go === '#ajout' && route().ecran !== 'ajout') V.dernierAjout = []; aller(d.go); }
+  else if (d.rep) { history.replaceState(null, '', d.rep); rendre(); }
+  else if (d.taille) { V.taille = V.taille === d.taille ? '' : d.taille; const f = $('#f-ajout'); f.tailleAutre.value = ''; f.querySelectorAll('[data-taille]').forEach(x => x.classList.toggle('on', x.dataset.taille === V.taille)); }
+  else if (d.etape) etapeSuivante(d.etape);
+  else if (d.arriere) etapeArriere(d.arriere);
+  else if (d.modif) ouvrirFeuille('modif', d.modif);
+  else if (d.suppr) ouvrirFeuille('suppr', d.suppr);
+  else if (d.fermer !== undefined) fermerFeuille();
+  else if (b.id === 'retour') history.length > 1 ? history.back() : aller('#liste');
+  else if (b.id === 'sync') expliquerSync();
+});
+window.addEventListener('hashchange', () => { if (!V.feuille) rendre(); });
+window.addEventListener('online', synchro);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') synchro(); });
+
+// ---------- démarrage
+if ('serviceWorker' in navigator && !LOCAL) navigator.serviceWorker.register('sw.js');
+rendre();
+relancer();
+synchro();
