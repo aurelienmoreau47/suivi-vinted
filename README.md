@@ -12,7 +12,11 @@ Appli de suivi des articles achetés chez Noz et revendus sur Vinted. Page web i
 À poster (ajout chez Noz) → En ligne (marque + prix demandé) → À envoyer (prix vendu + frais) → Envoyé → Terminé (argent reçu). Bouton « Revenir » pour corriger une étape. « Supprimer » = statut « Supprimé » dans le Sheet, rien n'est effacé.
 Plus-value = prix vendu − prix payé − frais. Multiple = prix vendu ÷ prix payé. Alerte si en ligne depuis plus de 30 jours.
 
-## Mise en ligne (pas encore faite)
+## En ligne depuis le 15/12/2026
+https://aurelienmoreau47.github.io/suivi-vinted/ (dépôt public aurelienmoreau47/suivi-vinted, GitHub Pages sur main). Sheet « Suivi Noz Vinted » du compte perso, programme « Suivi Noz Vinted », déploiement « Reception articles v1 » (adresse /exec dans app.js). Le lien d'installation avec la clé n'est que dans le journal Apps Script (afficherLien) et chez Aurélien.
+Mise à jour du site : modifier, changer CACHE dans sw.js, commit, git push (le compte perso est enregistré sur le PC).
+
+## Étapes suivies pour la mise en ligne
 1. Aurélien crée un Google Sheet vide « Suivi Noz Vinted » dans son compte perso, puis Extensions > Apps Script, renomme le projet « Suivi Noz Vinted ».
 2. Coller `apps-script/Code.gs`, enregistrer. Vérifier le fuseau (Paramètres du projet : Europe/Paris).
 3. Lancer `installer` (autoriser), le journal affiche le lien d'installation avec la clé. La clé ne va jamais dans le chat ni dans le dépôt.
