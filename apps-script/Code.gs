@@ -15,7 +15,7 @@
  * prochaine connexion. Ne pas toucher à la colonne « Id » ni à la colonne « Repère appli ».
  */
 
-const VERSION = 'suivi-vinted 2';
+const VERSION = 'suivi-vinted 3';
 const DOSSIER_PHOTOS = 'Suivi Noz Vinted - photos';
 const TAILLE_MAX_PHOTO = 3000000; // en caractères de texte encodé, soit environ 2 Mo d'image
 const SITE = 'https://aurelienmoreau47.github.io/suivi-vinted/'; // adresse de l'appli en ligne, sert seulement à afficher le lien
@@ -30,8 +30,17 @@ const COLONNES = [
   ['achete', 'Acheté le', 'd'], ['poste', 'Mis en ligne le', 'd'], ['vendu', 'Vendu le', 'd'], ['envoye', 'Envoyé le', 'd'], ['termine', 'Argent reçu le', 'd'],
   ['note', 'Note', 't'], ['photo', 'Photo', 'p'],
   ['pv', 'Plus-value', 'c'], ['mult', 'Multiple', 'c'], ['jours', 'Jours pour vendre', 'c'],
-  ['modifie', 'Repère appli (ne pas toucher)', 'n']
+  ['modifie', 'Repère appli (ne pas toucher)', 'n'],
+  // saisis sur le téléphone, pour l'annonce
+  ['mesures', 'Mesures', 't'], ['composition', 'Composition', 't'], ['defauts', 'Défauts', 't'],
+  // annonce préparée depuis le PC (action « annonce ») : jamais écrasée par un envoi du téléphone
+  ['annTitre', 'Annonce : titre', 't', 'pc'], ['annDescription', 'Annonce : description', 't', 'pc'],
+  ['annCategorie', 'Annonce : catégorie', 't', 'pc'], ['annEtat', 'Annonce : état', 't', 'pc'],
+  ['annCouleur', 'Annonce : couleur', 't', 'pc'], ['annMatiere', 'Annonce : matière', 't', 'pc'], ['annColis', 'Annonce : colis', 't', 'pc'],
+  ['prixPlancher', 'Prix plancher', 'n', 'pc'], ['annPrete', 'Annonce prête le', 'd', 'pc']
 ];
+// ce que l'action « annonce » peut aussi changer, en plus des colonnes « pc »
+const ANNONCE_AUSSI = ['nom', 'marque', 'prixVise'];
 const STATUTS = { poster: 'À poster', ligne: 'En ligne', envoyer: 'À envoyer', envoye: 'Envoyé', termine: 'Terminé', supprime: 'Supprimé' };
 const VENDUS = ['envoyer', 'envoye', 'termine'];
 const ENTETE_JOURNAL = ['Reçu le', 'Changement', 'Id article', 'Article', 'Statut', 'Données'];
@@ -49,6 +58,7 @@ function doPost(e) {
   try {
     if (q.action === 'photo') return json(sv_photo(q));
     if (q.action === 'image') return json(sv_image(q));
+    if (q.action === 'annonce') return json(sv_annonce(q));
     const recus = q.action === 'envoyer' ? sv_enregistrer(Array.isArray(q.ops) ? q.ops : []) : [];
     return json({ ok: true, version: VERSION, recus: recus, articles: sv_lireArticles() });
   } catch (x) {
@@ -105,16 +115,40 @@ function sv_enregistrer(ops) {
   return recus;
 }
 
-function sv_ecrireLigne(f, r, idx, a) {
+// depuisPC : seule l'action « annonce » écrit les colonnes de l'annonce ; un envoi du téléphone les laisse telles quelles
+function sv_ecrireLigne(f, r, idx, a, depuisPC) {
   const nc = Math.max(f.getLastColumn(), COLONNES.length);
   const ligne = f.getRange(r, 1, 1, nc).getValues()[0]; // garde les colonnes ajoutées à la main
   const c = sv_calculs(a);
   COLONNES.forEach(col => {
     const k = col[0], genre = col[2];
-    if (idx[k] == null) return;
+    if (idx[k] == null || (col[3] === 'pc' && !depuisPC)) return;
     ligne[idx[k]] = sv_versSheet(genre === 'c' ? c[k] : a[k], genre);
   });
   f.getRange(r, 1, 1, nc).setValues([ligne]);
+}
+
+// Annonce préparée depuis le PC : q.id (article), q.annonce = { annTitre, annDescription, ..., prixPlancher, et
+// au besoin nom, marque, prixVise }. Seuls ces champs changent ; le repère est avancé pour que le téléphone reprenne
+// la version du Sheet.
+function sv_annonce(q) {
+  const id = String(q.id || ''), ch = q.annonce;
+  if (!id || !ch || typeof ch !== 'object') return { ok: false, erreur: 'annonce incomplète' };
+  const f = sv_onglet(ONGLET_ARTICLES, COLONNES.map(c => c[1]));
+  const j = sv_onglet(ONGLET_JOURNAL, ENTETE_JOURNAL);
+  const idx = sv_index(f);
+  const data = f.getDataRange().getValues();
+  let r = 0;
+  for (let i = 1; i < data.length; i++) if (String(data[i][idx.id] || '') === id) r = i + 1;
+  const a = r && sv_lireArticles().filter(x => String(x.id) === id)[0];
+  if (!a) return { ok: false, erreur: 'article introuvable' };
+  const permis = COLONNES.filter(c => c[3] === 'pc').map(c => c[0]).concat(ANNONCE_AUSSI);
+  permis.forEach(k => { if (Object.prototype.hasOwnProperty.call(ch, k)) a[k] = ch[k]; });
+  if (!Object.prototype.hasOwnProperty.call(ch, 'annPrete')) a.annPrete = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  a.modifie = Math.max(Date.now(), (Number(a.modifie) || 0) + 1);
+  sv_ecrireLigne(f, r, idx, a, true);
+  j.appendRow([new Date(), 'annonce préparée', "'" + id, "'" + String(a.nom || ''), STATUTS[a.statut] || String(a.statut || ''), "'" + JSON.stringify(a)]);
+  return { ok: true, version: VERSION, articles: sv_lireArticles() };
 }
 
 function sv_versSheet(v, genre) {

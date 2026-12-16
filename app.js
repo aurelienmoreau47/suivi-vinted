@@ -25,7 +25,11 @@ const ICONES = {
   envoye: svg('<path d="M1 6h13v10H1zM14 10h4l3 3v3h-7z"/><circle cx="5.5" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/>'),
   termine: svg('<path d="M19 7V5a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-4a2 2 0 0 0 0 4h4v2a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V6"/>')
 };
-const ICONE_PHOTO = svg('<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>');
+// Annonce Vinted : champs dans l'ordre du formulaire Vinted (les autres que marque, taille et prix sont écrits depuis le PC).
+// Bouton Copier seulement pour ce qui se tape dans Vinted ; le reste se choisit dans une liste.
+const CHAMPS_ANNONCE = [['annTitre', 'Titre', 1], ['annDescription', 'Description', 1], ['annCategorie', 'Catégorie'], ['marque', 'Marque', 1], ['taille', 'Taille'],
+  ['annEtat', 'État'], ['annCouleur', 'Couleur'], ['annMatiere', 'Matière'], ['prixVise', 'Prix', 1], ['annColis', 'Format du colis']];
+const ICONE_PHOTO =svg('<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>');
 const icone = (s, taille) => '<span class="ico" style="background:color-mix(in srgb,' + couleur(s) + ' 16%,transparent);color:' + couleur(s) + (taille ? ';width:' + taille + 'px;height:' + taille + 'px' : '') + '">' + ICONES[s] + '</span>';
 // Couleur de la pastille de marque : toujours la même pour une marque donnée
 const TEINTES = ['#2A6A9E', '#7B4FA0', '#B4521E', '#2F7A4B', '#A03A5A', '#5F6E1F', '#3B5BA9', '#8A6A2B', '#1F7A7A', '#9E3B2F'];
@@ -48,7 +52,7 @@ function lireCle() {
 let CLE = lireCle();
 const ET = Object.assign({ articles: {}, file: [], photos: [], synchro: 0 }, lire(K_ETAT, {})); // photos : articles dont la photo attend d'être envoyée
 const sauver = () => ecrire(K_ETAT, ET);
-const V = { enCours: false, horsLigne: false, erreur: null, feuille: null, taille: '', dernierAjout: [] };
+const V = { enCours: false, horsLigne: false, erreur: null, feuille: null, taille: '', dernierAjout: [], copies: {} };
 
 // ---------- petits outils
 const $ = s => document.querySelector(s);
@@ -396,7 +400,8 @@ function ligneArticle(a) {
     : '<span class="av sans" aria-hidden="true">' + ICONES.poster + '</span>';
   return '<button class="ligne" data-go="#fiche/' + esc(a.id) + '">' + av + '<div class="g"><div class="t">' + esc(a.nom || 'Sans nom') + '</div>'
     + '<div class="sub">' + pill(a.statut) + (det ? ' ' + esc(det) : '') + '</div>'
-    + (enAlerte(a) ? '<span class="warn">En ligne depuis ' + c.enLigne + ' jours</span>' : '') + '</div>'
+    + (enAlerte(a) ? '<span class="warn">En ligne depuis ' + c.enLigne + ' jours</span>' : '')
+    + (a.statut === 'poster' && a.annTitre ? '<span class="pret">Annonce prête</span>' : '') + '</div>'
     + '<div class="d">' + droite + '</div></button>';
 }
 
@@ -412,6 +417,7 @@ function ecranAjout() {
     + '<label class="f">Prix payé chez Noz<div class="euro"><input name="prix" inputmode="decimal" required placeholder="8,99" enterkeyhint="done"></div></label>'
     + '<div class="aide" id="aide-x2">Règle ×2 : à revendre au moins le double.</div>'
     + '<div id="photo-ajout"></div>'
+    + '<details class="plie"><summary>+ Mesures, composition, défauts <small>(facultatif)</small></summary><div class="plie-in">' + champsInfos({}) + '</div></details>'
     + '<div class="err" id="err-ajout" hidden></div>'
     + '<button class="btn acc">Ajouter (à poster)</button></form>'
     + '<p class="sub" style="text-align:center;margin:0">La marque et le prix visé se notent au moment de la mise en ligne.</p>';
@@ -435,7 +441,9 @@ function brancherAjout() {
     const n = nombre(prix.value), nom = f.nom.value.trim(), err = $('#err-ajout');
     if (!nom) { err.textContent = 'Donne un nom à l’article.'; err.hidden = false; return; }
     if (n == null || isNaN(n)) { err.textContent = 'Prix payé : un nombre, par exemple 8,99.'; err.hidden = false; return; }
-    const a = enregistrer({ id: nouvelId('a'), nom, marque: '', taille: V.taille, statut: 'poster', prixPaye: n, prixVise: null, prixVendu: null, frais: null, achete: aujourdhui(), poste: null, vendu: null, envoye: null, termine: null, note: '' }, 'ajout');
+    let infos;
+    try { infos = lireInfos(f); } catch (x) { err.textContent = 'Mesures : un nombre de centimètres par case, par exemple 52.'; err.hidden = false; f.querySelector('details').open = true; return; }
+    const a = enregistrer(Object.assign({ id: nouvelId('a'), nom, marque: '', taille: V.taille, statut: 'poster', prixPaye: n, prixVise: null, prixVendu: null, frais: null, achete: aujourdhui(), poste: null, vendu: null, envoye: null, termine: null, note: '' }, infos), 'ajout');
     if (V.photoAjout) { poserPhoto(a.id, V.photoAjout); V.photoAjout = null; }
     V.dernierAjout.push(a);
     toast('« ' + nom + ' » ajouté, à poster');
@@ -467,16 +475,102 @@ function ecranFiche(r) {
   const photo = aPhoto(a)
     ? '<div class="photo-g"><img data-ph="' + esc(a.id) + '" data-grande alt="Photo de l’article"><button type="button" class="chg" data-prendre="' + esc(a.id) + '">' + ICONE_PHOTO + 'Changer</button></div>'
     : '<button type="button" class="btn-photo" data-prendre="' + esc(a.id) + '">' + ICONE_PHOTO + 'Ajouter une photo</button>';
+  // À poster : les deux blocs de l'annonce passent avant le bouton « Je l'ai mis en ligne » ; ensuite ils descendent en bas
+  const aPoster = a.statut === 'poster';
+  const blocs = aPoster ? blocInfos(a) + blocAnnonce(a)
+    : (a.annTitre ? blocAnnonce(a) : '') + (a.mesures || a.composition || a.defauts ? blocInfos(a) : '');
   return photo + '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px">'
     + '<div>' + pill(a.statut) + '</div><div class="sub">' + esc([a.marque, a.taille].filter(Boolean).join(' · ') || 'Marque à noter') + '</div></div>'
     + '<div class="frise">' + frise + '</div>'
     + (enAlerte(a) ? '<p class="warn" style="margin:10px 0 0">En ligne depuis plus de ' + JOURS_ALERTE + ' jours : baisser le prix ?</p>' : '') + '</div>'
+    + (aPoster ? blocs : '')
     + (suivant ? '<button class="btn acc" data-etape="' + esc(a.id) + '">' + suivant + '</button>' : '<div class="recap">Vente terminée, argent reçu.</div>')
     + '<div class="card chiffres">' + chiffres.map(x => '<div><span class="k-l">' + x[0] + '</span><b>' + x[1] + '</b></div>').join('') + '</div>'
+    + (aPoster ? '' : blocs)
     + (a.note ? '<div class="card"><span class="k-l">Note</span><div>' + esc(a.note) + '</div></div>' : '')
     + '<button class="btn sec" data-modif="' + esc(a.id) + '">Modifier</button>'
     + (i > 0 ? '<button class="btn lien" data-arriere="' + esc(a.id) + '">Revenir à « ' + NOMS[ETAPES[i - 1]] + ' »</button>' : '')
     + '<button class="btn dan" data-suppr="' + esc(a.id) + '">Supprimer cet article</button>';
+}
+
+// Mesures à plat : une case par mesure, gardées en une seule colonne du Sheet (« aisselles 50, longueur 68 »)
+const MESURES = [['epaules', 'Épaules'], ['aisselles', 'Aisselles'], ['longueur', 'Longueur'], ['manche', 'Manche']];
+const sansAccent = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+function lireMesures(t) {
+  const o = {}, s = sansAccent(String(t || ''));
+  MESURES.forEach(([k]) => { const m = s.match(new RegExp(k + '\\s*:?\\s*(\\d+(?:[.,]\\d+)?)')); if (m) o[k] = m[1].replace('.', ','); });
+  return o;
+}
+const ecrireMesures = o => MESURES.filter(([k]) => o[k]).map(([k, l]) => l.toLowerCase() + ' ' + o[k]).join(', ');
+function afficherMesures(t) {
+  const o = lireMesures(t), l = MESURES.filter(([k]) => o[k]).map(([k, n]) => n + ' ' + o[k] + ' cm');
+  return l.length ? l.join(' · ') : t; // texte libre d'avant : affiché tel quel
+}
+
+// Cases mesures, composition et défauts : dans la feuille « Pour l'annonce » et, repliées, dans l'écran d'ajout
+function champsInfos(a) {
+  const m = lireMesures(a.mesures);
+  return '<div class="f"><span class="k-l" style="color:inherit;font-size:15px">Mesures à plat <small style="font-weight:400;color:var(--muted)">en cm, laisser vide ce qui ne se mesure pas</small></span><div class="mesures">'
+    + MESURES.map(([k, l]) => '<label>' + l + '<div class="cm"><input name="m-' + k + '" inputmode="decimal" value="' + esc(m[k] || '') + '"></div></label>').join('')
+    + '</div></div>'
+    + '<label class="f">Composition <small>écrite sur l’étiquette</small><input name="composition" value="' + esc(a.composition) + '" placeholder="100 % coton"></label>'
+    + '<label class="f">Défauts <small>laisser vide s’il n’y en a pas</small><textarea name="defauts" rows="2" placeholder="bouton de la poche droite plus clair">' + esc(a.defauts) + '</textarea></label>';
+}
+// Relit ces cases ; erreur « mesures » si une case n'est pas un nombre
+function lireInfos(f) {
+  const m = {};
+  MESURES.forEach(([k]) => {
+    const v = f['m-' + k].value.trim();
+    if (!v) return;
+    const n = nombre(v);
+    if (n == null || isNaN(n)) throw new Error('mesures');
+    m[k] = String(n).replace('.', ',');
+  });
+  return { mesures: ecrireMesures(m), composition: f.composition.value.trim(), defauts: f.defauts.value.trim() };
+}
+
+// Bloc « À remplir par toi » : ce que Claude ne peut pas voir sur la photo
+function blocInfos(a) {
+  const rien = !a.mesures && !a.composition && !a.defauts;
+  const val = (v, sinon) => v ? esc(v) : '<span class="sub">' + sinon + '</span>';
+  return '<div class="card"><div class="bloc-t"><span class="k-l">À remplir par toi</span><button type="button" class="btn lien" data-infos="' + esc(a.id) + '">' + (rien ? 'Remplir' : 'Modifier') + '</button></div>'
+    + (rien ? '<p class="sub" style="margin:0 0 4px">Mesures à plat, composition de l’étiquette et défauts : ils servent à rédiger l’annonce.</p>' : '')
+    + '<div class="info"><span class="k-l">Mesures</span><div>' + val(a.mesures && afficherMesures(a.mesures), 'à remplir') + '</div></div>'
+    + '<div class="info"><span class="k-l">Composition</span><div>' + val(a.composition, 'à remplir') + '</div></div>'
+    + '<div class="info"><span class="k-l">Défauts</span><div>' + val(a.defauts, rien ? 'à remplir' : 'aucun noté') + '</div></div></div>';
+}
+
+// Bloc « Annonce Vinted » : rempli depuis le PC, un bouton Copier par champ, dans l'ordre du formulaire Vinted
+const valeurAnnonce = (a, k) => k === 'prixVise' ? (vide(a.prixVise) ? '' : String(a.prixVise).replace('.', ',')) : String(a[k] || '');
+function blocAnnonce(a) {
+  if (!a.annTitre) return '<div class="card"><span class="k-l">Annonce Vinted</span><p class="sub" style="margin:4px 0 0">Pas encore préparée. Une fois les mesures remplies, lance la préparation sur le PC : le titre, la description et les catégories arriveront ici.</p></div>';
+  const lignes = CHAMPS_ANNONCE.map(([k, l, copiable]) => {
+    const v = valeurAnnonce(a, k);
+    if (!v) return '';
+    const fait = V.copies[a.id + '/' + k];
+    return '<div class="cp"><div class="cp-g"><span class="cp-l">' + l + (copiable ? '' : ' <small>à choisir</small>') + '</span><div class="cp-v' + (k === 'annDescription' ? ' long' : '') + '">' + (k === 'prixVise' ? euros(a.prixVise) : esc(v)) + '</div></div>'
+      + (copiable ? '<button type="button" class="cop' + (fait ? ' fait' : '') + '" data-copier="' + k + '" data-id="' + esc(a.id) + '">' + (fait ? 'Copié ✓' : 'Copier') + '</button>' : '') + '</div>';
+  }).join('');
+  return '<div class="card"><div class="bloc-t"><span class="k-l">Annonce Vinted</span><span class="sub">' + (a.annPrete ? 'préparée le ' + jourCourt(a.annPrete) : '') + '</span></div>'
+    + lignes
+    + (vide(a.prixPlancher) ? '' : '<div class="plancher">Prix plancher : ' + euros(a.prixPlancher) + '. En dessous, refuse l’offre.</div>') + '</div>';
+}
+// Copie dans le presse-papiers, avec une solution de secours pour les vieux navigateurs
+async function copier(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch (e) {
+    const z = document.createElement('textarea'); z.value = t; z.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(z); z.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch (x) { }
+    z.remove(); return ok;
+  }
+}
+async function copierChamp(b) {
+  const a = ET.articles[b.dataset.id], k = b.dataset.copier;
+  if (!a) return;
+  const nom = (CHAMPS_ANNONCE.find(c => c[0] === k) || [k, 'Texte'])[1];
+  if (!(await copier(valeurAnnonce(a, k)))) { toast('Copie impossible : appui long sur le texte', 3000); return; }
+  V.copies[a.id + '/' + k] = true;
+  b.textContent = 'Copié ✓'; b.classList.add('fait');
+  toast(nom + ' copié');
 }
 
 function etapeSuivante(id) {
@@ -557,6 +651,10 @@ function rendreFeuille() {
       + ETAPES.slice(0, ETAPES.indexOf(a.statut) + 1).map(s => champDate(DATE_DE[s], QUAND[DATE_DE[s]] + ' le', a[DATE_DE[s]])).join('')
       + '<label class="f">Note<input name="note" value="' + esc(a.note) + '" placeholder="taché au col, retouché…"></label>'
       + '<div class="err" id="err-f" hidden></div><button class="btn">Enregistrer</button><button type="button" class="btn lien" data-fermer>Annuler</button></form>';
+  } else if (F.type === 'infos') {
+    h = '<h3>Pour l’annonce</h3><form id="f-feuille" autocomplete="off">'
+      + champsInfos(a)
+      + '<div class="err" id="err-f" hidden></div><button class="btn acc">Enregistrer</button><button type="button" class="btn lien" data-fermer>Annuler</button></form>';
   } else if (F.type === 'cle') {
     h = '<h3>Relier l’appli à ton Google Sheet</h3><form id="f-feuille" autocomplete="off">'
       + '<label class="f">Lien d’installation <small>appui long dans le champ, puis Coller</small><input name="lien" placeholder="https://…?k=…"></label>'
@@ -578,7 +676,7 @@ function rendreFeuille() {
   };
   if (F.type === 'vendu') { f.addEventListener('input', apercu); apercu(); }
   f.addEventListener('submit', ev => { ev.preventDefault(); validerFeuille(F, f); });
-  const premier = f.querySelector('input'); if (premier && F.type !== 'modif') premier.focus();
+  const premier = f.querySelector('input, textarea'); if (premier && F.type !== 'modif') premier.focus();
 }
 
 function validerFeuille(F, f) {
@@ -600,6 +698,9 @@ function validerFeuille(F, f) {
     } else if (F.type === 'vendu') {
       changer(a.id, { prixVendu: prix('prixVendu', true), frais: prix('frais'), vendu: f.vendu.value || aujourdhui(), statut: 'envoyer' }, 'vendu');
       toast('Vendu ✓ Pense à envoyer le colis');
+    } else if (F.type === 'infos') {
+      changer(a.id, lireInfos(f), 'infos annonce');
+      toast('Enregistré ✓');
     } else if (F.type === 'modif') {
       const ch = { nom: f.nom.value.trim() || a.nom, marque: f.marque.value.trim(), taille: f.taille.value.trim(), note: f.note.value.trim(), prixPaye: prix('prixPaye', true), prixVise: prix('prixVise'), prixVendu: prix('prixVendu'), frais: prix('frais') };
       ETAPES.slice(0, ETAPES.indexOf(a.statut) + 1).forEach(s => { const k = DATE_DE[s]; if (f[k]) ch[k] = f[k].value || a[k]; });
@@ -613,7 +714,8 @@ function validerFeuille(F, f) {
       return;
     }
   } catch (e) {
-    err.textContent = 'Vérifie ' + (nomsChamps[e.message] || 'les montants') + ' : un nombre, par exemple 12,50.';
+    err.textContent = e.message === 'mesures' ? 'Mesures : un nombre de centimètres par case, par exemple 52.'
+      : 'Vérifie ' + (nomsChamps[e.message] || 'les montants') + ' : un nombre, par exemple 12,50.';
     err.hidden = false;
     return;
   }
@@ -642,6 +744,8 @@ document.addEventListener('click', ev => {
   else if (d.arriere) etapeArriere(d.arriere);
   else if (d.modif) ouvrirFeuille('modif', d.modif);
   else if (d.suppr) ouvrirFeuille('suppr', d.suppr);
+  else if (d.infos) ouvrirFeuille('infos', d.infos);
+  else if (d.copier) copierChamp(b);
   else if (d.cle !== undefined) ouvrirFeuille('cle');
   else if (d.fermer !== undefined) fermerFeuille();
   else if (b.id === 'retour') history.length > 1 ? history.back() : aller('#liste');

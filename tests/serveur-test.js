@@ -46,6 +46,16 @@ if (!VIDE) {
     return { op: 'essai' + i, quoi: 'essai', a: { id: 'essai' + i, nom: x[0], marque: x[1], taille: x[2], prixPaye: x[3], prixVise: x[4], prixVendu: x[5], frais: x[6], statut: x[7], achete: d(x[8]), poste: d(x[9]), vendu: d(x[10]), envoye: d(x[11]), termine: d(x[12]), note: '', modifie: 1000 + i } };
   });
   G.appel({ k: 'cle-essai', action: 'envoyer', ops });
+  // Version 3 : un article à poster avec son annonce préparée depuis le PC, un avec ses mesures seulement, le dernier vide
+  const pret = Object.assign({}, ops[11].a, { mesures: 'aisselles 50, longueur 68, manche 62', composition: '100 % coton', defauts: '', modifie: 2000 });
+  const mesure = Object.assign({}, ops[12].a, { mesures: 'aisselles 54, longueur 70', composition: '80 % coton, 20 % polyester', defauts: 'petit fil tiré sur la manche gauche', modifie: 2000 });
+  G.appel({ k: 'cle-essai', action: 'envoyer', ops: [{ op: 'v3a', a: pret }, { op: 'v3b', a: mesure }] });
+  G.appel({ k: 'cle-essai', action: 'annonce', id: 'essai11', annonce: {
+    nom: 'Pull ras du cou Esprit', marque: 'Esprit', prixVise: 18, prixPlancher: 14,
+    annTitre: 'Pull ras du cou Esprit bleu marine S neuf avec étiquette',
+    annDescription: 'Pull ras du cou Esprit, bleu marine, taille S. Neuf avec étiquette, jamais porté.\n\n100 % coton, maille fine, se porte toute l’année.\n\nMesures à plat :\n- aisselle à aisselle : 50 cm\n- longueur : 68 cm\n- manche : 62 cm\n\nEnvoi rapide et soigné.\n\n#esprit #pull #homme #coton',
+    annCategorie: 'Hommes > Vêtements > Pulls et sweats > Pulls à col rond', annEtat: 'Neuf avec étiquette', annCouleur: 'Bleu marine', annMatiere: 'Coton', annColis: 'Petit'
+  } });
 }
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };

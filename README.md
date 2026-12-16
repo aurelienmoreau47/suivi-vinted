@@ -6,7 +6,7 @@ Appli de suivi des articles achetés chez Noz et revendus sur Vinted. Page web i
 - `index.html`, `app.js` : l'appli (5 écrans : Accueil, Ajout chez Noz, Articles, Fiche article, Par marque).
 - `sw.js` : fait marcher l'appli sans réseau. Changer `CACHE` à chaque version publiée.
 - `apps-script/Code.gs` : programme du Google Sheet (onglets « Articles » et « Journal », jamais effacés).
-- `tests/` : `node tests/test-script.js` (26 vérifications du programme du Sheet) ; `node tests/serveur-test.js 8777` (aperçu avec articles fictifs, http://localhost:8777/?k=cle-essai, config « suivi-vinted » du launch.json du Jarvis).
+- `tests/` : `node tests/test-script.js` (47 vérifications du programme du Sheet) ; `node tests/serveur-test.js 8777` (aperçu avec articles fictifs, http://localhost:8777/?k=cle-essai, config « suivi-vinted » du launch.json du Jarvis).
 
 ## Parcours d'un article
 À poster (ajout chez Noz) → En ligne (marque + prix demandé) → À envoyer (prix vendu + frais) → Envoyé → Terminé (argent reçu). Bouton « Revenir » pour corriger une étape. « Supprimer » = statut « Supprimé » dans le Sheet, rien n'est effacé.
@@ -15,6 +15,11 @@ Plus-value = prix vendu − prix payé − frais. Multiple = prix vendu ÷ prix 
 ## Photos (version 2, préparée le 15/12/2026)
 Une photo par article, prise à l'ajout chez Noz ou depuis la fiche (« Ajouter une photo », « Changer »). Le téléphone la réduit (1000 px, plus une vignette de 160 px), la garde dans sa mémoire (IndexedDB, base « suivi-vinted ») et l'envoie dès que ça capte : le script la range dans le dossier Drive privé « Suivi Noz Vinted - photos » et la colonne « Photo » du Sheet donne son lien. Si le téléphone perd ses photos, l'appli les redemande au Drive (seulement les fichiers de ce dossier). Rien n'est jamais effacé du Drive, même en changeant de photo.
 Le programme du Sheet n'est plus limité au seul Sheet (« @OnlyCurrentDoc » retiré) : il a besoin du Drive pour les photos.
+
+## Annonce (version 3, en ligne depuis le 16/12/2026 : CACHE suivi-vinted-4, programme du Sheet « suivi-vinted 3 », déploiement version 3)
+Fiche d'un article « À poster » : bloc « À remplir par toi » (Mesures en 4 cases épaules, aisselles, longueur, manche, gardées dans une seule colonne au format « aisselles 50, longueur 68 » ; Composition ; Défauts ; saisis sur le téléphone, depuis la fiche ou dans la ligne repliée « + Mesures, composition, défauts » de l'écran d'ajout) et bloc « Annonce Vinted » (titre, description, catégorie, état, couleur, matière, colis, prix plancher), écrit depuis le PC par l'action `annonce` du programme du Sheet. Bouton Copier seulement pour ce qui se tape dans Vinted (titre, description, marque, prix) ; le reste est « à choisir ». Colonnes « pc » : jamais écrasées par un envoi du téléphone. L'action `annonce` peut aussi changer nom, marque et prix visé (= prix affiché) et avance le repère. Badge « Annonce prête » dans la liste.
+Les nouvelles colonnes s'ajoutent seules au bout de l'onglet Articles au premier envoi (pas besoin de relancer installer, qui afficherait la clé). Programme recollé le 16/12 par Claude dans le navigateur intégré : modifications appliquées au code en place via l'éditeur de la page, contrôle par empreinte SHA-256 identique au fichier local avant de remplacer.
+Reste à faire : le programme du PC qui appelle l'action `annonce` (clé lue dans un fichier hors du dépôt, jamais affichée) et la commande `/annonce-vinted`.
 
 ## En ligne depuis le 15/12/2026
 https://aurelienmoreau47.github.io/suivi-vinted/ (dépôt public aurelienmoreau47/suivi-vinted, GitHub Pages sur main). Sheet « Suivi Noz Vinted » du compte perso, programme « Suivi Noz Vinted », déploiement « Reception articles v1 » (adresse /exec dans app.js). Le lien d'installation avec la clé n'est que dans le journal Apps Script (afficherLien) et chez Aurélien.

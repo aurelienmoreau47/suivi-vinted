@@ -65,10 +65,11 @@ r = G.appel({ k: cle, action: 'envoyer', ops: [{ op: 'o5', a: Object.assign({}, 
 verif(art.getRange(2, col('Plus-value')).getValue() === '' && art.getRange(2, col('Vendu le')).getValue() === '', 'retour en arrière efface la vente');
 
 // colonne ajoutée à la main gardée
-art.getRange(1, 21).setValue('Ma note');
-art.getRange(2, 21).setValue('à repasser');
+const cMain = art.getLastColumn() + 1;
+art.getRange(1, cMain).setValue('Ma note');
+art.getRange(2, cMain).setValue('à repasser');
 G.appel({ k: cle, action: 'envoyer', ops: [{ op: 'o6', a: Object.assign({}, a1v, { modifie: 4000 }) }] });
-verif(art.getRange(2, 21).getValue() === 'à repasser', 'colonne ajoutée à la main gardée');
+verif(art.getRange(2, cMain).getValue() === 'à repasser', 'colonne ajoutée à la main gardée');
 
 // journal
 const jr = G.classeur.getSheetByName('Journal');
@@ -111,8 +112,30 @@ vieux.getRange(1, 1, 1, 19).setValues([ent]);
 G2.ctx.installer();
 r = G2.appel({ k: G2.props.CLE, action: 'envoyer', ops: [{ op: 'p1', a: Object.assign({}, a1, { photo: photoId }) }] });
 const t2 = vieux.getRange(1, 1, 1, 21).getValues()[0];
-verif(t2[18] === 'Repère appli (ne pas toucher)' && t2[19] === 'Photo' && t2[20] === '', 'ancien Sheet : colonne Photo ajoutée au bout');
+verif(t2[18] === 'Repère appli (ne pas toucher)' && t2[19] === 'Photo' && t2[20] === 'Mesures', 'ancien Sheet : colonnes Photo puis Mesures… ajoutées au bout');
 verif(vieux.getRange(2, 20).getValue().includes(photoId) && r.articles[0].photo === photoId, 'ancien Sheet : lien de la photo écrit et relu');
+
+// mesures et annonce (version 3)
+const titres3 = art.getRange(1, 1, 1, art.getLastColumn()).getValues()[0];
+const col3 = t => titres3.indexOf(t) + 1;
+verif(['Mesures', 'Composition', 'Défauts', 'Annonce : titre', 'Annonce : description', 'Prix plancher', 'Annonce prête le'].every(t => col3(t) > 0), 'colonnes de l’annonce présentes');
+r = G.appel({ k: cle, action: 'envoyer', ops: [{ op: 'o8', a: Object.assign({}, a2, { mesures: 'aisselles 50, longueur 68', composition: '100 % coton', defauts: '', modifie: 6000 }) }] });
+verif(r.articles.find(a => a.id === 'a2').mesures === 'aisselles 50, longueur 68', 'mesures saisies sur le téléphone relues');
+r = G.appel({ k: 'mauvaise', action: 'annonce', id: 'a2', annonce: { annTitre: 'x' } });
+verif(r.ok === false && r.erreur === 'cle', 'annonce refusée sans la clé');
+r = G.appel({ k: cle, action: 'annonce', id: 'inconnu', annonce: { annTitre: 'x' } });
+verif(r.ok === false && r.erreur === 'article introuvable', 'annonce pour un article inconnu refusée');
+const desc = 'Pull demi-zip neuf avec étiquette.\n\nMesures à plat :\n- aisselles 50 cm';
+r = G.appel({ k: cle, action: 'annonce', id: 'a2', annonce: { nom: 'Pull demi-zip Paolo', marque: 'Yves Dorsey', prixVise: 36, prixPlancher: 30, annTitre: 'Pull demi-zip Yves Dorsey beige M neuf', annDescription: desc, annCategorie: 'Hommes > Vêtements > Pulls', annEtat: 'Neuf avec étiquette', annCouleur: 'Beige', annMatiere: 'Coton', statut: 'termine', prixPaye: 0 } });
+const an = r.ok && r.articles.find(a => a.id === 'a2');
+verif(an && an.annTitre === 'Pull demi-zip Yves Dorsey beige M neuf' && an.annDescription === desc && an.prixPlancher === 30, 'annonce écrite et relue, retours à la ligne gardés');
+verif(an && an.nom === 'Pull demi-zip Paolo' && an.marque === 'Yves Dorsey' && an.prixVise === 36, 'annonce : nom, marque et prix affiché changés');
+verif(an && an.statut === 'poster' && an.prixPaye === 5 && an.mesures === 'aisselles 50, longueur 68', 'annonce : statut, prix payé et mesures pas touchés');
+verif(an && /^\d{4}-\d{2}-\d{2}$/.test(an.annPrete) && an.modifie > 6000, 'annonce datée, repère avancé');
+// un envoi du téléphone qui ne connaît pas encore l'annonce ne l'efface pas
+r = G.appel({ k: cle, action: 'envoyer', ops: [{ op: 'o9', a: Object.assign({}, an, { annTitre: '', annDescription: '', prixPlancher: null, defauts: 'bouton plus clair', modifie: an.modifie + 1 }) }] });
+const an2 = r.articles.find(a => a.id === 'a2');
+verif(an2.annTitre === 'Pull demi-zip Yves Dorsey beige M neuf' && an2.prixPlancher === 30 && an2.defauts === 'bouton plus clair', 'envoi du téléphone : annonce gardée, défauts enregistrés');
 
 console.log(ok + ' vérifications réussies, ' + ko + ' en échec');
 process.exit(ko ? 1 : 0);
