@@ -15,7 +15,7 @@
  * prochaine connexion. Ne pas toucher à la colonne « Id » ni à la colonne « Repère appli ».
  */
 
-const VERSION = 'suivi-vinted 3';
+const VERSION = 'suivi-vinted 4';
 const DOSSIER_PHOTOS = 'Suivi Noz Vinted - photos';
 const TAILLE_MAX_PHOTO = 3000000; // en caractères de texte encodé, soit environ 2 Mo d'image
 const SITE = 'https://aurelienmoreau47.github.io/suivi-vinted/'; // adresse de l'appli en ligne, sert seulement à afficher le lien
@@ -33,11 +33,13 @@ const COLONNES = [
   ['modifie', 'Repère appli (ne pas toucher)', 'n'],
   // saisis sur le téléphone, pour l'annonce
   ['mesures', 'Mesures', 't'], ['composition', 'Composition', 't'], ['defauts', 'Défauts', 't'],
+  // étapes du calendrier cochées sur le téléphone (fav, j7, j14, j21, A), séparées par des virgules
+  ['faits', 'Étapes faites', 't'],
   // annonce préparée depuis le PC (action « annonce ») : jamais écrasée par un envoi du téléphone
   ['annTitre', 'Annonce : titre', 't', 'pc'], ['annDescription', 'Annonce : description', 't', 'pc'],
   ['annCategorie', 'Annonce : catégorie', 't', 'pc'], ['annEtat', 'Annonce : état', 't', 'pc'],
   ['annCouleur', 'Annonce : couleur', 't', 'pc'], ['annMatiere', 'Annonce : matière', 't', 'pc'], ['annColis', 'Annonce : colis', 't', 'pc'],
-  ['prixPlancher', 'Prix plancher', 'n', 'pc'], ['annPrete', 'Annonce prête le', 'd', 'pc']
+  ['annArgument', 'Annonce : argument de prix', 't', 'pc'], ['prixPlancher', 'Prix plancher', 'n', 'pc'], ['annPrete', 'Annonce prête le', 'd', 'pc']
 ];
 // ce que l'action « annonce » peut aussi changer, en plus des colonnes « pc »
 const ANNONCE_AUSSI = ['nom', 'marque', 'prixVise'];

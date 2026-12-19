@@ -137,5 +137,16 @@ r = G.appel({ k: cle, action: 'envoyer', ops: [{ op: 'o9', a: Object.assign({}, 
 const an2 = r.articles.find(a => a.id === 'a2');
 verif(an2.annTitre === 'Pull demi-zip Yves Dorsey beige M neuf' && an2.prixPlancher === 30 && an2.defauts === 'bouton plus clair', 'envoi du téléphone : annonce gardée, défauts enregistrés');
 
+
+// étapes du calendrier (téléphone) et argument de prix (PC)
+r = G.appel({ k: cle, action: 'envoyer', ops: [{ op: 'o20', a: Object.assign({}, a1, { faits: 'fav,j7', modifie: 5000 }) }] });
+let f1 = r.articles.filter(x => x.id === 'a1')[0];
+verif(f1 && f1.faits === 'fav,j7', 'étapes faites enregistrées et relues');
+r = G.appel({ k: cle, action: 'annonce', id: 'a1', annonce: { annArgument: 'Laine mérinos 100 %, neuf autour de 70 €.' } });
+f1 = r.articles.filter(x => x.id === 'a1')[0];
+verif(f1 && f1.annArgument === 'Laine mérinos 100 %, neuf autour de 70 €.' && f1.faits === 'fav,j7', 'argument de prix écrit depuis le PC, étapes gardées');
+r = G.appel({ k: cle, action: 'envoyer', ops: [{ op: 'o21', a: Object.assign({}, f1, { annArgument: '', faits: 'fav,j7,j14', modifie: f1.modifie + 1 }) }] });
+f1 = r.articles.filter(x => x.id === 'a1')[0];
+verif(f1.annArgument === 'Laine mérinos 100 %, neuf autour de 70 €.' && f1.faits === 'fav,j7,j14', 'un envoi du téléphone ne touche pas l’argument de prix');
 console.log(ok + ' vérifications réussies, ' + ko + ' en échec');
 process.exit(ko ? 1 : 0);

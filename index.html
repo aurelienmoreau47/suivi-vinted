@@ -97,7 +97,7 @@ input[type=text],input[type=date],input[type=search],input:not([type]){width:100
 .tab td{text-align:right;padding:9px 0 9px 6px;border-top:1px solid var(--line)}
 .tab td:first-child{font-weight:600}
 .nav{position:fixed;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--line);z-index:6;padding-bottom:env(safe-area-inset-bottom,0px)}
-.nav-in{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;align-items:center;height:64px}
+.nav-in{display:grid;grid-template-columns:repeat(5,1fr);align-items:center;height:64px}
 .nav button{background:none;border:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:0;font-size:12px;font-weight:600;color:var(--muted);height:100%}
 .nav button.on{color:var(--brand-txt)}
 .nav svg{width:24px;height:24px}
@@ -192,6 +192,38 @@ div.f{display:flex;flex-direction:column;gap:8px}
 .cp-v.long{font-weight:400;font-size:15px;white-space:pre-wrap;margin-top:2px}
 .cop{flex:none;min-width:86px;min-height:38px;border:1px solid var(--ctl);background:var(--surface);border-radius:999px;padding:0 12px;font-size:14px;font-weight:700;color:var(--brand-txt)}
 .cop.fait{background:var(--ok-pale);border-color:transparent;color:var(--ok-ink)}
+
+/* calendrier d'une annonce en ligne */
+.trio{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.trio b{font-size:20px;font-variant-numeric:tabular-nums}
+.tl{position:relative;margin-top:14px}
+.tl::before{content:"";position:absolute;left:13px;top:8px;bottom:8px;width:2px;background:var(--line)}
+.et{position:relative;padding:0 0 14px 42px}
+.et:last-child{padding-bottom:0}
+.et .pt{position:absolute;left:0;top:0;width:28px;height:28px;border-radius:50%;background:var(--surface);border:2px solid var(--ctl);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;color:var(--muted)}
+.et .tt{font-weight:700}
+.et .d{font-size:14px;color:var(--muted)}
+.et.fait .pt{background:var(--s-termine);border-color:var(--s-termine);color:var(--pill-ink)}
+.et.fait .tt,.et.passe .tt{color:var(--muted);font-weight:600}
+.et.passe .pt{border-style:dashed}
+.et.ici{background:var(--accent-pale);border:2px solid var(--accent);border-radius:12px;padding:10px 12px 12px 50px;margin:0 0 14px -2px}
+.et.ici .pt{left:10px;top:10px;border-color:var(--accent);color:var(--accent-ink);box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 30%,transparent)}
+.et.ici .tt{font-size:16px;color:var(--accent-ink)}
+.et.ici .d{color:var(--fg)}
+.et .todo{margin:2px 0 4px}
+.et .btn{margin-top:8px;min-height:46px;font-size:16px}
+.et ul,.menu{margin:6px 0 0;padding-left:18px}
+.annul{background:none;border:0;color:var(--brand-txt);font-size:13px;text-decoration:underline;padding:2px 4px}
+.msg{margin-top:8px;background:var(--bg);border-left:3px solid var(--accent);border-radius:8px;padding:9px 11px;font-size:14px}
+.plie-ch summary{cursor:pointer;list-style:none}.plie-ch summary::-webkit-details-marker{display:none}
+.plie-ch[open] summary{margin-bottom:10px}
+/* page Stratégie */
+.rg{border-top:1px solid var(--line);padding:12px 0}.rg:first-child{border-top:0;padding-top:0}
+.rg summary{font-weight:700;cursor:pointer;font-size:16px}
+.rg .bref{background:var(--accent-pale);color:var(--accent-ink);border-radius:10px;padding:9px 12px;margin:10px 0 8px;font-size:15px}
+.rg .pq{margin:8px 0 0;font-size:15px}.rg .pq u{text-decoration:none;font-weight:800;color:var(--brand-txt)}
+.rg .ex{margin-top:8px;font-size:14px;color:var(--muted);background:var(--bg);border-radius:8px;padding:7px 10px}
+.tabs{border-collapse:collapse;width:100%;font-size:14px;margin:6px 0}.tabs td,.tabs th{border:1px solid var(--line);padding:6px 8px;text-align:left}
 .plancher{margin-top:6px;background:var(--accent-pale);color:var(--accent-ink);border-radius:10px;padding:9px 12px;font-size:14px;font-weight:600}
 .pret{display:inline-block;margin-top:3px;font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--ok-pale);color:var(--ok-ink)}
 /* Petites animations */
@@ -219,6 +251,7 @@ div.f{display:flex;flex-direction:column;gap:8px}
   <button data-go="#liste" data-n="liste"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>Articles</button>
   <button data-go="#ajout" data-n="ajout" class="plus"><span class="rond"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>Ajouter</button>
   <button data-go="#marques" data-n="marques"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>Marques</button>
+  <button data-go="#strategie" data-n="strategie"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M9 8h6M9 12h6"/></svg>Stratégie</button>
 </div></nav>
 <div id="feuille"></div>
 <div id="toast" class="toast" hidden></div>

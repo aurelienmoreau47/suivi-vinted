@@ -98,38 +98,133 @@ function calc(a) {
 }
 const enAlerte = a => { const j = calc(a).enLigne; return j != null && j > JOURS_ALERTE; };
 
-// ---------- prix plancher selon l'âge de l'annonce (règle V2 du 19/12/2026, voir strategie-vinted.md du Jarvis)
-const PALIERS = [{ jusqua: 7, x: 1.7 }, { jusqua: 14, x: 1.5 }, { jusqua: Infinity, x: 1.3 }];
+// ---------- prix plancher et calendrier d'une annonce (marche à suivre V3 du 19/12/2026, voir strategie-vinted.md du Jarvis)
+// Plancher : ×1,7 jusqu'à J7, ×1,5 de J8 à J21, ×1,3 seulement si on choisit l'option A du menu de J21.
+const PALIERS = [{ x: 1.7 }, { x: 1.5 }, { x: 1.3 }];
 const GAIN_MINI = 4;
+const MARGE = 0.9;          // une baisse ne laisse jamais moins de 10 % de marge au-dessus du plancher (prix affiché ≥ plancher ÷ 0,9)
+const BAISSE = 0.9;         // chaque baisse publique : -10 %
+const OFFRE_FAVORI = 0.88;  // offre privée au favori : -12 % du prix affiché
+// « faits » : les étapes que tu as cochées, séparées par des virgules (fav, j7, j14, j21, A)
+const aFait = (a, k) => String(a.faits || '').split(',').includes(k);
+const ajouterFait = (a, k) => { const l = String(a.faits || '').split(',').filter(Boolean); if (!l.includes(k)) l.push(k); return l.join(','); };
+const retirerFait = (a, k) => String(a.faits || '').split(',').filter(x => x && x !== k).join(',');
 function prixPalier(a, k) {
   const paye = Number(a.prixPaye) || 0;
   let p = Math.max(Math.round(paye * PALIERS[k].x), Math.ceil(paye + GAIN_MINI));
   if (!vide(a.prixVise)) p = Math.min(p, a.prixVise);
   return p;
 }
+const indexPalier = (a, j) => aFait(a, 'A') ? 2 : (j <= 7 ? 0 : 1);
 // Articles payés : plancher calculé du jour. Articles sans prix payé (objets de la maison) : le plancher noté dans l'annonce.
 function plancherDuJour(a) {
   const paye = Number(a.prixPaye) || 0;
   if (paye <= 0) return vide(a.prixPlancher) ? null : { prix: Number(a.prixPlancher), k: null };
   const j = a.statut === 'ligne' && a.poste ? ecartJours(a.poste, aujourdhui()) : 0;
-  const k = PALIERS.findIndex(p => j <= p.jusqua);
-  const suite = k < PALIERS.length - 1 ? { jours: PALIERS[k].jusqua + 1 - j, prix: prixPalier(a, k + 1) } : null;
+  const k = indexPalier(a, j);
+  const suite = k === 0 ? { jours: 8 - j, prix: prixPalier(a, 1) } : null;
   return { prix: prixPalier(a, k), k, j, x: PALIERS[k].x, suite };
+}
+// Plancher utilisé pour calculer une baisse : celui de la période qui suit (×1,5, ou ×1,3 après l'option A)
+function plancherBaisses(a) {
+  const paye = Number(a.prixPaye) || 0;
+  if (paye > 0) return prixPalier(a, aFait(a, 'A') ? 2 : 1);
+  return vide(a.prixPlancher) ? 0 : Number(a.prixPlancher);
+}
+// Prix après une baisse de 10 %, sans passer sous plancher ÷ 0,9. null = plus de baisse possible.
+function prixApresBaisse(a) {
+  const cur = Number(a.prixVise);
+  if (!(cur > 0)) return null;
+  const prix = Math.max(Math.round(cur * BAISSE), Math.ceil(plancherBaisses(a) / MARGE));
+  return prix < cur ? prix : null;
+}
+// Prix affiché de départ : plancher ÷ 0,8 (une offre à -20 % tombe sur le plancher)
+function prixDepart(a) {
+  const paye = Number(a.prixPaye) || 0;
+  if (paye <= 0) return vide(a.prixPlancher) ? null : Math.round(a.prixPlancher / 0.8);
+  return Math.round(prixPalier(Object.assign({}, a, { prixVise: null }), 0) / 0.8);
+}
+// Les étapes d'une annonce en ligne, avec ce qu'il y a à faire et les boutons
+function etapesAnnonce(a) {
+  const j = calc(a).enLigne || 0, cur = a.prixVise, p = plancherDuJour(a), nv = prixApresBaisse(a);
+  const offre = Math.max(Math.round((Number(cur) || 0) * OFFRE_FAVORI), p ? p.prix : 0);
+  const baisse = (k, de, titre, deuxieme) => ({
+    k, de, titre,
+    fait: deuxieme ? '2e baisse faite' : 'Baisse faite',
+    avenir: deuxieme ? '2e baisse de 10 %, si elle laisse de la marge' : 'baisse de 10 % si vues sans offre',
+    todo: nv
+      ? (deuxieme ? 'Si toujours pas de vente : ' : 'Si l’article a des vues mais aucune offre : ') + 'passe le prix de <b>' + euros(cur) + '</b> à <b>' + euros(nv) + '</b>. Vinted prévient les favoris tout seul.'
+      : 'Le prix est déjà proche du plancher : une baisse ne laisserait plus de marge pour négocier. On ne baisse pas.',
+    btns: nv ? [['Je l’ai baissé à ' + euros(nv), k, nv], ['Pas de baisse', k, '']] : [['D’accord', k, '']]
+  });
+  return [
+    { k: 'pub', de: 0, titre: 'J0 · Publié', auto: true, fait: 'Message d’info envoyé au favori, sans pression' },
+    { k: 'fav', de: 2, titre: 'J2-3 · Offre au favori', fait: 'Offre privée envoyée', avenir: 'une offre privée à ' + euros(offre) + ' (-12 %)',
+      todo: 'Envoie une seule offre privée de <b>' + euros(offre) + '</b> (environ -12 %) à un favori, avec une phrase sur l’article. Pas de relance ensuite.',
+      btns: [['Offre envoyée', 'fav', ''], ['Aucun favori', 'fav', '']] },
+    baisse('j7', 7, 'J7 · Baisse de 10 %', false),
+    baisse('j14', 14, 'J14 · 2e baisse de 10 %', true),
+    { k: 'j21', de: 21, titre: 'J21 · Tu décides', fait: aFait(a, 'A') ? 'Option A choisie : plancher ×1,3 (' + euros(prixPalier(a, 2)) + ')' : 'Décision prise', avenir: 'menu de 6 options',
+      todo: 'Sans vente après 3 semaines, choisis une option :<ul class="menu"><li><b>A</b> baisser jusqu’au plancher ×1,3 (' + euros(prixPalier(a, 2)) + ')</li><li><b>B</b> republier, une seule fois, 0 à 2 favoris</li><li><b>C</b> lot avec un acheteur en cours</li><li><b>D</b> Boost payant, testé sur un seul article</li><li><b>E</b> Leboncoin</li><li><b>F</b> garder ou donner</li></ul>',
+      btns: [['Option A : plancher ×1,3', 'A', ''], ['J’ai choisi une autre option', 'j21', '']] }
+  ];
+}
+// Ligne du temps de la fiche : ce qui est fait, ce qu'il y a à faire aujourd'hui, ce qui vient
+function frisePrix(a) {
+  const j = calc(a).enLigne || 0, E = etapesAnnonce(a);
+  const estFait = s => s.auto || aFait(a, s.k) || (s.k === 'j21' && aFait(a, 'A'));
+  // l'étape du jour : la dernière commencée, si elle n'est pas faite (une étape plus ancienne restée sans réponse devient « pas faite »)
+  let ici = null;
+  for (let n = E.length - 1; n >= 0; n--) { if (j < E[n].de) continue; if (!estFait(E[n])) ici = E[n]; break; }
+  return '<div class="tl">' + E.map(s => {
+    const etat = estFait(s) ? 'fait' : s === ici ? 'ici' : j >= s.de ? 'passe' : 'avenir';
+    const point = etat === 'fait' ? '✓' : (s.de || '');
+    let d;
+    if (etat === 'fait') d = esc(s.fait) + (s.auto ? '' : ' <button class="annul" data-defait="' + esc(a.id) + '|' + s.k + '">annuler</button>');
+    else if (etat === 'ici') d = '<div class="todo">' + s.todo + '</div>' + s.btns.map((b, n) => '<button class="btn' + (n ? ' sec' : ' acc') + '" data-fait="' + esc(a.id) + '|' + b[1] + '|' + b[2] + '">' + esc(b[0]) + '</button>').join('');
+    else if (etat === 'passe') d = 'Pas faite';
+    else d = 'dans ' + pluriel(s.de - j, 'jour') + ' : ' + s.avenir;
+    return '<div class="et ' + etat + '"><span class="pt">' + point + '</span><div class="tt">' + (etat === 'ici' ? 'À faire · ' : '') + esc(s.titre) + '</div><div class="d">' + d + '</div></div>';
+  }).join('') + '</div>';
+}
+function faireEtape(spec) {
+  const [id, k, prix] = spec.split('|'), a = ET.articles[id];
+  if (!a) return;
+  const ch = { faits: ajouterFait(a, k) };
+  if (prix !== '' && prix != null) ch.prixVise = Number(prix);
+  changer(id, ch, 'étape ' + k);
+  toast(prix ? 'Prix mis à ' + euros(Number(prix)) + ' ✓' : 'Noté ✓');
+  rendre();
+}
+function defaireEtape(spec) {
+  const [id, k] = spec.split('|'), a = ET.articles[id];
+  if (!a) return;
+  changer(id, { faits: retirerFait(a, k) }, 'étape annulée ' + k);
+  toast('Étape remise à faire. Si le prix a changé, corrige-le avec « Modifier ».', 3500);
+  rendre();
+}
+// Message de contre-offre : l'argument de prix est préparé avec l'annonce (qualité, prix neuf, état), le plancher du jour est ajouté
+function messageContreOffre(a, prix) {
+  let arg = String(a.annArgument || '').trim();
+  if (!arg) {
+    const m = (a.marque || '').trim(), compo = (a.composition || '').trim(), etat = (a.annEtat || '').trim().toLowerCase();
+    const bout = [m ? 'de la marque ' + m : '', compo ? 'en ' + compo : '', etat ? etat : ''].filter(Boolean);
+    arg = bout.length ? 'Cet article est ' + bout.join(', ') + '.' : '';
+  }
+  return 'Bonjour, merci pour ton offre ! ' + (arg ? arg + ' ' : '') + 'Le mieux que je puisse faire est ' + euros(prix) + '. Belle journée !';
 }
 // Bloc « Si tu reçois une offre » de la fiche d'un article en ligne
 function blocOffres(a) {
   const p = plancherDuJour(a);
   if (!p) return '';
-  const paye = Number(a.prixPaye) || 0;
-  const ouv = paye > 0 ? Math.min(Math.round(paye * 2), vide(a.prixVise) ? Infinity : a.prixVise) : null;
-  const ligne = t => '<p class="sub" style="margin:6px 0 0">' + t + '</p>';
   return '<div class="card"><div class="bloc-t"><span class="k-l">Si tu reçois une offre</span>'
-    + (p.k == null ? '' : '<span class="sub">jour ' + p.j + ' · palier ×' + p.x.toLocaleString('fr-FR') + '</span>') + '</div>'
-    + '<div class="plancher">Accepte tout de suite dès ' + euros(p.prix) + '</div>'
-    + ligne('En dessous : contre-propose ' + euros(p.prix) + ', pas moins.')
-    + (ouv && ouv > p.prix ? ligne('Nouveau favori : envoie une offre à ' + euros(ouv) + '.') : '')
-    + (p.suite ? ligne('Dans ' + pluriel(p.suite.jours, 'jour') + ' : le plancher passe à ' + euros(p.suite.prix) + '.') : '')
-    + '</div>';
+    + (p.k == null ? '' : '<span class="sub">palier ×' + p.x.toLocaleString('fr-FR') + '</span>') + '</div>'
+    + '<p style="margin:6px 0 0">✅ <b>' + euros(p.prix) + ' ou plus</b> : accepte.<br>↩ <b>Moins</b> : contre-propose ' + euros(p.prix) + ' avec ce message :</p>'
+    + '<div class="msg">' + esc(messageContreOffre(a, p.prix)) + '</div>'
+    + '<button class="btn sec" style="margin-top:8px" data-msgoffre="' + esc(a.id) + '">Copier ce message</button>'
+    + '<p class="sub" style="margin:8px 0 0">Réponds sous 24 h, matin et soir.'
+    + (a.annArgument ? '' : ' Pour un message qui justifie le prix (qualité, prix neuf), prépare l’annonce avec /annonce-vinted.')
+    + (p.suite ? ' Dans ' + pluriel(p.suite.jours, 'jour') + ' le plancher passe à ' + euros(p.suite.prix) + '.' : '') + '</p></div>';
 }
 const moyenne = l => l.length ? l.reduce((s, x) => s + x, 0) / l.length : null;
 const marquesConnues = () => [...new Set(actifs().map(a => (a.marque || '').trim()).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'fr'));
@@ -186,7 +281,7 @@ async function synchro() {
   }
   V.enCours = false;
   rendreSync();
-  if (!V.feuille && ['accueil', 'liste', 'marques', 'fiche'].includes(route().ecran)) rendre(); // jamais pendant une saisie
+  if (!V.feuille && ['accueil', 'liste', 'marques', 'strategie', 'fiche'].includes(route().ecran)) rendre(); // jamais pendant une saisie
   if (encore || V.aRefaire) synchro();
 }
 // Un appel au programme du Sheet ; une erreur s'il ne répond pas « ok »
@@ -315,15 +410,15 @@ function route() {
   const h = decodeURIComponent(location.hash.slice(1)), [e, x] = h.split('/');
   if (e === 'fiche' && x && ET.articles[x]) return { ecran: 'fiche', id: x };
   if (e === 'liste') return { ecran: 'liste', filtre: ETAPES.includes(x) || x === 'alerte' ? x : 'tous' };
-  if (e === 'ajout' || e === 'marques') return { ecran: e };
+  if (e === 'ajout' || e === 'marques' || e === 'strategie') return { ecran: e };
   return { ecran: 'accueil' };
 }
 const aller = h => { if (location.hash !== h) location.hash = h; else rendre(); };
 
 function rendre() {
   const r = route();
-  const ecrans = { accueil: ecranAccueil, liste: ecranListe, ajout: ecranAjout, marques: ecranMarques, fiche: ecranFiche };
-  const titres = { accueil: 'Reventes', liste: 'Articles', ajout: 'Ajout chez Noz', marques: 'Par marque', fiche: 'Article' };
+  const ecrans = { accueil: ecranAccueil, liste: ecranListe, ajout: ecranAjout, marques: ecranMarques, strategie: ecranStrategie, fiche: ecranFiche };
+  const titres = { accueil: 'Reventes', liste: 'Articles', ajout: 'Ajout chez Noz', marques: 'Par marque', strategie: 'Ma stratégie', fiche: 'Article' };
   $('#titre').textContent = r.ecran === 'fiche' ? ET.articles[r.id].nom || 'Article' : titres[r.ecran];
   $('#retour').hidden = r.ecran !== 'fiche';
   document.querySelectorAll('#nav [data-n]').forEach(b => b.classList.toggle('on', b.dataset.n === r.ecran));
@@ -450,7 +545,7 @@ function ecranAjout() {
     + TAILLES.map(t => '<button type="button" data-taille="' + t + '" class="' + (V.taille === t ? 'on' : '') + '">' + t + '</button>').join('')
     + '<input id="taille-autre" name="tailleAutre" placeholder="Autre" value="' + (TAILLES.includes(V.taille) ? '' : esc(V.taille)) + '"></div></div>'
     + '<label class="f">Prix payé chez Noz<div class="euro"><input name="prix" inputmode="decimal" required placeholder="8,99" enterkeyhint="done"></div></label>'
-    + '<div class="aide" id="aide-x2">Règle ×2 : à revendre au moins le double.</div>'
+    + '<div class="aide" id="aide-x2">Règle d’achat : le prix habituel sur Vinted doit faire au moins le double.</div>'
     + '<div id="photo-ajout"></div>'
     + '<details class="plie"><summary>+ Mesures, composition, défauts <small>(facultatif)</small></summary><div class="plie-in">' + champsInfos({}) + '</div></details>'
     + '<div class="err" id="err-ajout" hidden></div>'
@@ -468,7 +563,7 @@ function brancherAjout() {
   montrerPhotoAjout();
   prix.addEventListener('input', () => {
     const n = nombre(prix.value);
-    aide.textContent = n > 0 ? 'Règle ×2 : à revendre au moins ' + euros(n * 2) + '.' : 'Règle ×2 : à revendre au moins le double.';
+    aide.textContent = n > 0 ? 'Règle d’achat : le prix habituel sur Vinted doit faire au moins ' + euros(n * 2) + '.' : 'Règle d’achat : le prix habituel sur Vinted doit faire au moins le double.';
   });
   f.tailleAutre.addEventListener('input', () => { V.taille = f.tailleAutre.value.trim(); f.querySelectorAll('[data-taille]').forEach(b => b.classList.remove('on')); });
   f.addEventListener('submit', ev => {
@@ -511,22 +606,30 @@ function ecranFiche(r) {
     ? '<div class="photo-g"><img data-ph="' + esc(a.id) + '" data-grande alt="Photo de l’article"><button type="button" class="chg" data-prendre="' + esc(a.id) + '">' + ICONE_PHOTO + 'Changer</button></div>'
     : '<button type="button" class="btn-photo" data-prendre="' + esc(a.id) + '">' + ICONE_PHOTO + 'Ajouter une photo</button>';
   // À poster : les deux blocs de l'annonce passent avant le bouton « Je l'ai mis en ligne » ; ensuite ils descendent en bas
-  const aPoster = a.statut === 'poster';
+  const aPoster = a.statut === 'poster', enLigne = a.statut === 'ligne';
   const blocs = aPoster ? blocInfos(a) + blocAnnonce(a)
     : (a.annTitre ? blocAnnonce(a) : '') + (a.mesures || a.composition || a.defauts ? blocInfos(a) : '');
   return photo + '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px">'
-    + '<div>' + pill(a.statut) + '</div><div class="sub">' + esc([a.marque, a.taille].filter(Boolean).join(' · ') || 'Marque à noter') + '</div></div>'
-    + '<div class="frise">' + frise + '</div>'
-    + (enAlerte(a) ? '<p class="warn" style="margin:10px 0 0">En ligne depuis plus de ' + JOURS_ALERTE + ' jours : baisser le prix ?</p>' : '') + '</div>'
+    + '<div>' + (enLigne ? '<span class="pill" style="background:' + couleur('ligne') + '">En ligne · jour ' + (c.enLigne || 0) + '</span>' : pill(a.statut)) + '</div><div class="sub">' + esc([a.marque, a.taille].filter(Boolean).join(' · ') || 'Marque à noter') + '</div></div>'
+    + (enLigne ? trioPrix(a) + frisePrix(a) : '<div class="frise">' + frise + '</div>')
+    + (enAlerte(a) && !enLigne ? '<p class="warn" style="margin:10px 0 0">En ligne depuis plus de ' + JOURS_ALERTE + ' jours : baisser le prix ?</p>' : '') + '</div>'
     + (aPoster ? blocs : '')
     + (a.statut === 'ligne' ? blocOffres(a) : '')
     + (suivant ? '<button class="btn acc" data-etape="' + esc(a.id) + '">' + suivant + '</button>' : '<div class="recap">Vente terminée, argent reçu.</div>')
-    + '<div class="card chiffres">' + chiffres.map(x => '<div><span class="k-l">' + x[0] + '</span><b>' + x[1] + '</b></div>').join('') + '</div>'
+    + (enLigne ? '<details class="card plie-ch"><summary class="k-l">Tous les chiffres</summary><div class="chiffres">' + chiffres.map(x => '<div><span class="k-l">' + x[0] + '</span><b>' + x[1] + '</b></div>').join('') + '</div></details>'
+      : '<div class="card chiffres">' + chiffres.map(x => '<div><span class="k-l">' + x[0] + '</span><b>' + x[1] + '</b></div>').join('') + '</div>')
     + (aPoster ? '' : blocs)
     + (a.note ? '<div class="card"><span class="k-l">Note</span><div>' + esc(a.note) + '</div></div>' : '')
     + '<button class="btn sec" data-modif="' + esc(a.id) + '">Modifier</button>'
     + (i > 0 ? '<button class="btn lien" data-arriere="' + esc(a.id) + '">Revenir à « ' + NOMS[ETAPES[i - 1]] + ' »</button>' : '')
     + '<button class="btn dan" data-suppr="' + esc(a.id) + '">Supprimer cet article</button>';
+}
+
+function trioPrix(a) {
+  const p = plancherDuJour(a), paye = Number(a.prixPaye) || 0;
+  const gain = p ? p.prix - paye : null;
+  const t = (l, v, cl) => '<div><div class="k-l">' + l + '</div><b class="' + (cl || '') + '">' + v + '</b></div>';
+  return '<div class="trio">' + t('Prix affiché', euros(a.prixVise)) + t('Plancher', p ? euros(p.prix) : '–') + t('Gain mini', gain == null ? '–' : euros(gain, true), 'pos') + '</div>';
 }
 
 // Mesures à plat : une case par mesure, gardées en une seule colonne du Sheet (« aisselles 50, longueur 68 »)
@@ -609,6 +712,12 @@ async function copierChamp(b) {
   toast(nom + ' copié');
 }
 
+async function copierMessageOffre(id) {
+  const a = ET.articles[id], p = a && plancherDuJour(a);
+  if (!p) return;
+  toast((await copier(messageContreOffre(a, p.prix))) ? 'Message copié ✓' : 'Copie impossible : appui long sur le texte', 2500);
+}
+
 function etapeSuivante(id) {
   const a = ET.articles[id];
   if (a.statut === 'poster') return ouvrirFeuille('poster', id);
@@ -644,6 +753,68 @@ function ecranMarques() {
     + '<p class="sub" style="margin:0">Ce sont tes vrais prix de vente, pas les prix demandés sur Vinted. Délai : de la mise en ligne à la vente.</p>';
 }
 
+// ---------- écran Stratégie : toute la marche à suivre, expliquée (règles du 19/12/2026)
+// Courbe d'un article exemple (payé 9 €) : mêmes fonctions que la fiche, donc toujours cohérente avec elle
+function courbeExemple() {
+  const ex = { prixPaye: 9, prixVise: null };
+  ex.prixVise = prixDepart(ex);
+  const pts = [{ j: 0, prix: ex.prixVise, pl: prixPalier(ex, 0) }];
+  let cur = Object.assign({}, ex);
+  [7, 14].forEach(j => { const nv = prixApresBaisse(cur); if (nv) cur = Object.assign({}, cur, { prixVise: nv }); pts.push({ j, prix: cur.prixVise, pl: prixPalier(cur, 1) }); });
+  const W = 330, H = 190, g = 34, d = 8, bas = H - 26, haut = 22;
+  const vmax = Math.max(...pts.map(p => p.prix)) + 1, vmin = Math.min(...pts.map(p => p.pl), ex.prixPaye) - 1;
+  const X = j => g + (W - g - 12) * j / 25, Y = v => haut + (bas - haut) * (vmax - v) / (vmax - vmin);
+  const marche = (cle) => pts.map((p, n) => { const x = X(p.j), y = Y(p[cle]); const x2 = n < pts.length - 1 ? X(pts[n + 1].j) : X(21); return (n ? X(p.j) + ',' + Y(pts[n - 1][cle]) + ' ' : '') + x + ',' + y + ' ' + x2 + ',' + y; }).join(' ');
+  const lbl = (x, y, t, c, ancre) => '<text x="' + x + '" y="' + y + '" font-size="11" font-weight="700" fill="' + c + '" text-anchor="' + (ancre || 'start') + '">' + t + '</text>';
+  const prix = [pts[0], pts[1], pts[2]].map(p => lbl(X(p.j) + 4, Y(p.prix) - 6, euros(p.prix), 'var(--s-ligne)')).join('');
+  return { pts, svg: '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Prix affiché et plancher de J0 à J21 pour un article payé 9 euros">'
+    + '<rect x="' + X(0) + '" y="' + haut + '" width="' + (X(2) - X(0)) + '" height="' + (bas - haut) + '" fill="var(--ok-pale)"/>'
+    + lbl(X(1), bas - 6, '2 premiers jours', 'var(--ok-ink)', 'middle')
+    + '<line x1="' + g + '" y1="' + bas + '" x2="' + (W - 8) + '" y2="' + bas + '" stroke="var(--ctl)"/>'
+    + [0, 7, 14, 21].map(j => '<text x="' + X(j) + '" y="' + (bas + 16) + '" font-size="11" fill="var(--muted)" text-anchor="middle">J' + j + '</text>').join('')
+    + '<polyline fill="none" stroke="var(--s-ligne)" stroke-width="3.5" stroke-linejoin="round" points="' + marche('prix') + '"/>'
+    + '<polyline fill="none" stroke="var(--s-envoyer)" stroke-width="3.5" stroke-dasharray="7 5" stroke-linejoin="round" points="' + marche('pl') + '"/>'
+    + prix
+    + lbl(X(21) - 2, Y(pts[2].pl) + 15, 'plancher ' + euros(pts[2].pl), 'var(--s-envoyer)', 'end')
+    + lbl(X(0) + 4, Y(pts[0].pl) + 15, euros(pts[0].pl), 'var(--s-envoyer)')
+    + '</svg>' };
+}
+function ecranStrategie() {
+  const c = courbeExemple(), p = c.pts;
+  const r = (ico, titre, bref, pourquoi, concret, exemple, ouvert) => '<details class="rg"' + (ouvert ? ' open' : '') + '><summary>' + ico + ' ' + titre + '</summary>'
+    + '<div class="bref"><b>En bref :</b> ' + bref + '</div>'
+    + (pourquoi ? '<p class="pq"><u>Pourquoi ?</u> ' + pourquoi + '</p>' : '')
+    + '<p class="pq"><u>Concrètement :</u> ' + concret + '</p>'
+    + (exemple ? '<div class="ex">' + exemple + '</div>' : '') + '</details>';
+  return '<div class="card"><b>Comment je vends sur Vinted</b><p class="sub" style="margin:4px 0 0">Pour chaque règle : l’idée en bref, pourquoi, et quoi faire. Touche un titre pour l’ouvrir. Dans la fiche d’un article, le calendrier te dit quoi faire chaque jour.</p></div>'
+    + '<div class="card"><div class="k-l">Le prix d’un article dans le temps (exemple payé 9 €)</div>' + c.svg
+    + '<p class="sub" style="margin:2px 0 0"><span style="color:var(--s-ligne)">━</span> prix affiché sur Vinted &nbsp; <span style="color:var(--s-envoyer)">┅</span> prix en dessous duquel tu ne vends pas. L’écart entre les deux est ta marge de négociation : il se resserre avec le temps, parce qu’un article ancien doit partir.</p></div>'
+    + '<div class="card">'
+    + r('🏷️', 'Le prix de départ', 'tu affiches un quart de plus que ton plancher, pour qu’une offre classique tombe pile dessus.',
+      'Les acheteurs offrent en général 20 à 40 % sous le prix affiché. Avec prix affiché = plancher ÷ 0,8, une offre à -20 % arrive exactement au plancher : tu acceptes sans discuter.',
+      'jamais plus de 10 % au-dessus du prix du marché (au-delà, moins d’articles partent : 20 % en 7 jours contre 28 % au prix du marché). Pas de prix gonflé pour faire « premium ».',
+      'Exemple : Barbuti, plancher 20 €, affiché 25 €, vendu 20 € en 2 jours.', true)
+    + r('📉', 'Le plancher, selon l’âge de l’annonce', 'plus l’annonce est vieille, moins tu exiges. Jamais moins de 4 € de gain.',
+      'Les 2 premiers jours vendent le mieux, donc on tient la marge au début. Ensuite un article qui dort coûte de l’argent immobilisé et la saison des pulls s’arrête vers fin janvier.',
+      '<table class="tabs"><tr><th>Jours en ligne</th><th>Plancher</th></tr><tr><td>J0 à J7</td><td>×1,7 ce que tu as payé</td></tr><tr><td>J8 à J21</td><td>×1,5</td></tr><tr><td>Après J21, si option A</td><td>×1,3</td></tr></table>',
+      '×1,7 veut dire : tu reçois 1,7 fois ce que tu as payé chez Noz.')
+    + r('⭐', 'Les favoris', 'un favori, c’est quelqu’un d’intéressé : un message à J0, une seule offre à J2-3, puis rien.',
+      'Relancer plusieurs fois agace les acheteurs. Une offre à -12 % avec une phrase sur l’article donne une vraie raison d’acheter, sans pression. Attendu : 2 à 4 ventes pour 100 offres, c’est un petit levier. Le prix, les photos et les 2 premiers jours pèsent plus.',
+      'J0, message d’info (mesures, état, envoi). J2-3, une seule offre privée à environ -12 % du prix affiché. Pas de deuxième message.')
+    + r('🔻', 'Les baisses de prix', 'une baisse de 10 % à J7, une autre à J14, une décision à J21.',
+      'Vinted prévient les favoris à chaque baisse : c’est une relance gratuite. Le prix pèse plus que tout le reste dans la vente.',
+      'à J7, baisse de 10 % si l’article a des vues mais aucune offre (' + euros(p[0].prix) + ' → ' + euros(p[1].prix) + ' dans l’exemple). À J14, une 2e baisse (' + euros(p[1].prix) + ' → ' + euros(p[2].prix) + '). L’appli ne baisse jamais jusqu’à laisser moins de 10 % de marge au-dessus du plancher : sur les petits prix, la baisse est donc plus petite, voire absente.')
+    + r('🧭', 'J21 : le menu de décision', 'trois semaines sans vente, tu choisis une option, jamais au feeling.', '',
+      '<ul class="menu"><li><b>A. Baisser jusqu’à ×1,3</b> : l’article a des vues et des favoris</li><li><b>B. Republier</b> : 0 à 2 favoris, une seule fois, nouvelles photos et nouveau titre</li><li><b>C. Faire un lot</b> : quelqu’un achète déjà un autre de tes pulls</li><li><b>D. Boost payant</b> : beaucoup de favoris et au moins 8 € de marge, test sur un seul article</li><li><b>E. Leboncoin</b> : plus de 3 semaines sans vente après A</li><li><b>F. Garder ou donner</b> : gain sous 4 € même au plancher</li></ul>')
+    + r('💬', 'Quand je reçois une offre', 'au plancher ou au-dessus, j’accepte. En dessous, je contre-propose le plancher.',
+      'Le plancher est déjà ton gain minimum : inutile de grappiller 1 à 3 €. Sous le plancher, même une offre très basse mérite une contre-offre, car certains acheteurs testent avant d’accepter.',
+      'réponds sous 24 h (matin et soir). Le message de contre-offre explique le prix : qualité, prix neuf, état. Il se copie depuis la fiche de l’article.')
+    + r('📸', 'Publier et republier', 'Claude prépare l’annonce, tu publies toi-même. Republier, une seule fois.',
+      'Les conditions Vinted interdisent les outils externes et recréer plusieurs fois la même annonce. Republier fait aussi perdre les favoris et les vues.',
+      'republier seulement entre J7 et J10, avec 0 à 2 favoris : supprimer l’ancienne annonce, nouvelles photos, nouveau titre et nouvelle description.')
+    + '</div>';
+}
+
 // ---------- feuilles (fenêtres du bas)
 function ouvrirFeuille(type, id) {
   V.feuille = { type, id };
@@ -667,7 +838,7 @@ function rendreFeuille() {
   if (F.type === 'poster') {
     h = '<h3>Mise en ligne sur Vinted</h3><form id="f-feuille">'
       + '<label class="f">Marque<input name="marque" list="marques" value="' + esc(a.marque) + '" placeholder="Tommy Hilfiger"></label>' + listeMarques()
-      + champPrix('prixVise', 'Prix demandé sur Vinted', vide(a.prixVise) ? a.prixPaye * 2 : a.prixVise, 'payé ' + euros(a.prixPaye))
+      + champPrix('prixVise', 'Prix demandé sur Vinted', vide(a.prixVise) ? prixDepart(a) : a.prixVise, 'payé ' + euros(a.prixPaye) + ', prix conseillé : plancher ÷ 0,8')
       + champDate('poste', 'Mis en ligne le', aujourdhui())
       + '<div class="err" id="err-f" hidden></div><button class="btn acc">C’est en ligne</button><button type="button" class="btn lien" data-fermer>Annuler</button></form>';
   } else if (F.type === 'vendu') {
@@ -782,6 +953,9 @@ document.addEventListener('click', ev => {
   else if (d.suppr) ouvrirFeuille('suppr', d.suppr);
   else if (d.infos) ouvrirFeuille('infos', d.infos);
   else if (d.copier) copierChamp(b);
+  else if (d.fait) faireEtape(d.fait);
+  else if (d.defait) defaireEtape(d.defait);
+  else if (d.msgoffre) copierMessageOffre(d.msgoffre);
   else if (d.cle !== undefined) ouvrirFeuille('cle');
   else if (d.fermer !== undefined) fermerFeuille();
   else if (b.id === 'retour') history.length > 1 ? history.back() : aller('#liste');
