@@ -52,7 +52,7 @@ function lireCle() {
 let CLE = lireCle();
 const ET = Object.assign({ articles: {}, file: [], photos: [], synchro: 0 }, lire(K_ETAT, {})); // photos : articles dont la photo attend d'être envoyée
 const sauver = () => ecrire(K_ETAT, ET);
-const V = { enCours: false, horsLigne: false, erreur: null, feuille: null, taille: '', dernierAjout: [], copies: {} };
+const V = { repli: {}, enCours: false, horsLigne: false, erreur: null, feuille: null, taille: '', dernierAjout: [], copies: {} };
 
 // ---------- petits outils
 const $ = s => document.querySelector(s);
@@ -221,10 +221,7 @@ function blocOffres(a) {
     + (p.k == null ? '' : '<span class="sub">palier ×' + p.x.toLocaleString('fr-FR') + '</span>') + '</div>'
     + '<p style="margin:6px 0 0">✅ <b>' + euros(p.prix) + ' ou plus</b> : accepte.<br>↩ <b>Moins</b> : contre-propose ' + euros(p.prix) + ' avec ce message :</p>'
     + '<div class="msg">' + esc(messageContreOffre(a, p.prix)) + '</div>'
-    + '<button class="btn sec" style="margin-top:8px" data-msgoffre="' + esc(a.id) + '">Copier ce message</button>'
-    + '<p class="sub" style="margin:8px 0 0">Réponds sous 24 h, matin et soir.'
-    + (a.annArgument ? '' : ' Pour un message qui justifie le prix (qualité, prix neuf), prépare l’annonce avec /annonce-vinted.')
-    + (p.suite ? ' Dans ' + pluriel(p.suite.jours, 'jour') + ' le plancher passe à ' + euros(p.suite.prix) + '.' : '') + '</p></div>';
+    + '<button class="btn sec" style="margin-top:8px" data-msgoffre="' + esc(a.id) + '">Copier ce message</button></div>';
 }
 const moyenne = l => l.length ? l.reduce((s, x) => s + x, 0) / l.length : null;
 const marquesConnues = () => [...new Set(actifs().map(a => (a.marque || '').trim()).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'fr'));
@@ -668,15 +665,19 @@ function lireInfos(f) {
   return { mesures: ecrireMesures(m), composition: f.composition.value.trim(), defauts: f.defauts.value.trim() };
 }
 
+// Blocs repliables de la fiche : l'état ouvert/fermé est gardé quand l'écran se redessine (ouvert d'office seulement pour un article à poster)
+const ouvertRepli = (a, cle) => { const v = V.repli[a.id + '/' + cle]; return v == null ? a.statut === 'poster' : v; };
+const repli = (a, cle, titre, droite, corps) => '<details class="card repli" data-repli="' + a.id + '/' + cle + '"' + (ouvertRepli(a, cle) ? ' open' : '') + '><summary><span class="k-l">' + titre + '</span>' + (droite ? '<span class="sub">' + droite + '</span>' : '') + '</summary><div class="repli-in">' + corps + '</div></details>';
+
 // Bloc « À remplir par toi » : ce que Claude ne peut pas voir sur la photo
 function blocInfos(a) {
   const rien = !a.mesures && !a.composition && !a.defauts;
   const val = (v, sinon) => v ? esc(v) : '<span class="sub">' + sinon + '</span>';
-  return '<div class="card"><div class="bloc-t"><span class="k-l">À remplir par toi</span><button type="button" class="btn lien" data-infos="' + esc(a.id) + '">' + (rien ? 'Remplir' : 'Modifier') + '</button></div>'
-    + (rien ? '<p class="sub" style="margin:0 0 4px">Mesures à plat, composition de l’étiquette et défauts : ils servent à rédiger l’annonce.</p>' : '')
+  return repli(a, 'infos', 'À remplir par toi', rien ? 'à remplir' : 'rempli',
+    '<div class="bloc-t"><span class="sub">Mesures à plat, composition et défauts servent à rédiger l’annonce.</span><button type="button" class="btn lien" data-infos="' + esc(a.id) + '">' + (rien ? 'Remplir' : 'Modifier') + '</button></div>'
     + '<div class="info"><span class="k-l">Mesures</span><div>' + val(a.mesures && afficherMesures(a.mesures), 'à remplir') + '</div></div>'
     + '<div class="info"><span class="k-l">Composition</span><div>' + val(a.composition, 'à remplir') + '</div></div>'
-    + '<div class="info"><span class="k-l">Défauts</span><div>' + val(a.defauts, rien ? 'à remplir' : 'aucun noté') + '</div></div></div>';
+    + '<div class="info"><span class="k-l">Défauts</span><div>' + val(a.defauts, rien ? 'à remplir' : 'aucun noté') + '</div></div>');
 }
 
 // Bloc « Annonce Vinted » : rempli depuis le PC, un bouton Copier par champ, dans l'ordre du formulaire Vinted
@@ -690,9 +691,7 @@ function blocAnnonce(a) {
     return '<div class="cp"><div class="cp-g"><span class="cp-l">' + l + (copiable ? '' : ' <small>à choisir</small>') + '</span><div class="cp-v' + (k === 'annDescription' ? ' long' : '') + '">' + (k === 'prixVise' ? euros(a.prixVise) : esc(v)) + '</div></div>'
       + (copiable ? '<button type="button" class="cop' + (fait ? ' fait' : '') + '" data-copier="' + k + '" data-id="' + esc(a.id) + '">' + (fait ? 'Copié ✓' : 'Copier') + '</button>' : '') + '</div>';
   }).join('');
-  return '<div class="card"><div class="bloc-t"><span class="k-l">Annonce Vinted</span><span class="sub">' + (a.annPrete ? 'préparée le ' + jourCourt(a.annPrete) : '') + '</span></div>'
-    + lignes
-    + (() => { const p = plancherDuJour(a); return p ? '<div class="plancher">Prix plancher : ' + euros(p.prix) + '. Offre au plancher ou au-dessus : accepte tout de suite.</div>' : ''; })() + '</div>';
+  return repli(a, 'annonce', 'Annonce Vinted', a.annPrete ? 'préparée le ' + jourCourt(a.annPrete) : '', lignes);
 }
 // Copie dans le presse-papiers, avec une solution de secours pour les vieux navigateurs
 async function copier(t) {
@@ -961,6 +960,8 @@ document.addEventListener('click', ev => {
   else if (b.id === 'retour') history.length > 1 ? history.back() : aller('#liste');
   else if (b.id === 'sync') expliquerSync();
 });
+// ouvert ou fermé : retenu pour que l'écran redessiné après un envoi au Sheet ne referme rien
+document.addEventListener('toggle', ev => { const d = ev.target; if (d && d.dataset && d.dataset.repli) V.repli[d.dataset.repli] = d.open; }, true);
 $('#prise').addEventListener('change', ev => photoChoisie(ev.target.files[0]));
 window.addEventListener('hashchange', () => { if (!V.feuille) rendre(); });
 window.addEventListener('online', synchro);
