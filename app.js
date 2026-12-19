@@ -97,6 +97,40 @@ function calc(a) {
   };
 }
 const enAlerte = a => { const j = calc(a).enLigne; return j != null && j > JOURS_ALERTE; };
+
+// ---------- prix plancher selon l'âge de l'annonce (règle V2 du 19/12/2026, voir strategie-vinted.md du Jarvis)
+const PALIERS = [{ jusqua: 7, x: 1.7 }, { jusqua: 14, x: 1.5 }, { jusqua: Infinity, x: 1.3 }];
+const GAIN_MINI = 4;
+function prixPalier(a, k) {
+  const paye = Number(a.prixPaye) || 0;
+  let p = Math.max(Math.round(paye * PALIERS[k].x), Math.ceil(paye + GAIN_MINI));
+  if (!vide(a.prixVise)) p = Math.min(p, a.prixVise);
+  return p;
+}
+// Articles payés : plancher calculé du jour. Articles sans prix payé (objets de la maison) : le plancher noté dans l'annonce.
+function plancherDuJour(a) {
+  const paye = Number(a.prixPaye) || 0;
+  if (paye <= 0) return vide(a.prixPlancher) ? null : { prix: Number(a.prixPlancher), k: null };
+  const j = a.statut === 'ligne' && a.poste ? ecartJours(a.poste, aujourdhui()) : 0;
+  const k = PALIERS.findIndex(p => j <= p.jusqua);
+  const suite = k < PALIERS.length - 1 ? { jours: PALIERS[k].jusqua + 1 - j, prix: prixPalier(a, k + 1) } : null;
+  return { prix: prixPalier(a, k), k, j, x: PALIERS[k].x, suite };
+}
+// Bloc « Si tu reçois une offre » de la fiche d'un article en ligne
+function blocOffres(a) {
+  const p = plancherDuJour(a);
+  if (!p) return '';
+  const paye = Number(a.prixPaye) || 0;
+  const ouv = paye > 0 ? Math.min(Math.round(paye * 2), vide(a.prixVise) ? Infinity : a.prixVise) : null;
+  const ligne = t => '<p class="sub" style="margin:6px 0 0">' + t + '</p>';
+  return '<div class="card"><div class="bloc-t"><span class="k-l">Si tu reçois une offre</span>'
+    + (p.k == null ? '' : '<span class="sub">jour ' + p.j + ' · palier ×' + p.x.toLocaleString('fr-FR') + '</span>') + '</div>'
+    + '<div class="plancher">Accepte tout de suite dès ' + euros(p.prix) + '</div>'
+    + ligne('En dessous : contre-propose ' + euros(p.prix) + ', pas moins.')
+    + (ouv && ouv > p.prix ? ligne('Nouveau favori : envoie une offre à ' + euros(ouv) + '.') : '')
+    + (p.suite ? ligne('Dans ' + pluriel(p.suite.jours, 'jour') + ' : le plancher passe à ' + euros(p.suite.prix) + '.') : '')
+    + '</div>';
+}
 const moyenne = l => l.length ? l.reduce((s, x) => s + x, 0) / l.length : null;
 const marquesConnues = () => [...new Set(actifs().map(a => (a.marque || '').trim()).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'fr'));
 
@@ -394,7 +428,8 @@ function ligneArticle(a) {
   const det = [a.marque, a.taille].filter(Boolean).join(' · ');
   let droite;
   if (estVendu(a)) droite = '<b>' + euros(a.prixVendu) + '</b><div><span class="gain' + (c.pv < 0 ? ' neg' : '') + '">' + euros(c.pv, true) + '</span></div>';
-  else droite = '<b>' + euros(a.prixPaye) + '</b><div class="sub">' + (vide(a.prixVise) ? 'payé' : 'visé ' + euros(a.prixVise)) + '</div>';
+  else droite = '<b>' + euros(a.prixPaye) + '</b><div class="sub">' + (vide(a.prixVise) ? 'payé' : 'visé ' + euros(a.prixVise)) + '</div>'
+    + (a.statut === 'ligne' && plancherDuJour(a) ? '<div class="sub">plancher ' + euros(plancherDuJour(a).prix) + '</div>' : '');
   const m = (a.marque || '').trim();
   const av = aPhoto(a) ? '<span class="vig"><img data-ph="' + esc(a.id) + '" alt=""></span>' : m ? '<span class="av" style="background:' + teinte(m) + '" aria-hidden="true">' + esc(m.replace(/^[^A-Za-zÀ-ÿ0-9]+/, '').charAt(0) || '?') + '</span>'
     : '<span class="av sans" aria-hidden="true">' + ICONES.poster + '</span>';
@@ -484,6 +519,7 @@ function ecranFiche(r) {
     + '<div class="frise">' + frise + '</div>'
     + (enAlerte(a) ? '<p class="warn" style="margin:10px 0 0">En ligne depuis plus de ' + JOURS_ALERTE + ' jours : baisser le prix ?</p>' : '') + '</div>'
     + (aPoster ? blocs : '')
+    + (a.statut === 'ligne' ? blocOffres(a) : '')
     + (suivant ? '<button class="btn acc" data-etape="' + esc(a.id) + '">' + suivant + '</button>' : '<div class="recap">Vente terminée, argent reçu.</div>')
     + '<div class="card chiffres">' + chiffres.map(x => '<div><span class="k-l">' + x[0] + '</span><b>' + x[1] + '</b></div>').join('') + '</div>'
     + (aPoster ? '' : blocs)
@@ -553,7 +589,7 @@ function blocAnnonce(a) {
   }).join('');
   return '<div class="card"><div class="bloc-t"><span class="k-l">Annonce Vinted</span><span class="sub">' + (a.annPrete ? 'préparée le ' + jourCourt(a.annPrete) : '') + '</span></div>'
     + lignes
-    + (vide(a.prixPlancher) ? '' : '<div class="plancher">Prix plancher : ' + euros(a.prixPlancher) + '. En dessous, refuse l’offre.</div>') + '</div>';
+    + (() => { const p = plancherDuJour(a); return p ? '<div class="plancher">Prix plancher : ' + euros(p.prix) + '. Offre au plancher ou au-dessus : accepte tout de suite.</div>' : ''; })() + '</div>';
 }
 // Copie dans le presse-papiers, avec une solution de secours pour les vieux navigateurs
 async function copier(t) {
