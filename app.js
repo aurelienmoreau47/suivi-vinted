@@ -53,7 +53,7 @@ function lireCle() {
 let CLE = lireCle();
 const ET = Object.assign({ articles: {}, file: [], photos: [], synchro: 0 }, lire(K_ETAT, {})); // photos : articles dont la photo attend d'être envoyée
 const sauver = () => ecrire(K_ETAT, ET);
-const V = { cote: lire(K_COTE, 'noz') === 'placard' ? 'placard' : 'noz', repli: {}, enCours: false, horsLigne: false, erreur: null, feuille: null, taille: '', dernierAjout: [], copies: {} };
+const V = { cote: lire(K_COTE, 'noz') === 'placard' ? 'placard' : 'noz', repli: {}, enCours: false, horsLigne: false, erreur: null, feuille: null, taille: '', dernierAjout: [], copies: {}, prenoms: {} };
 
 // ---------- petits outils
 const $ = s => document.querySelector(s);
@@ -144,10 +144,15 @@ function prixDepart(a) {
   if (paye <= 0) return vide(a.prixPlancher) ? null : Math.round(a.prixPlancher / 0.8);
   return Math.round(prixPalier(a, 0) / 0.8);
 }
+// Offre privée au favori : -12 %, jamais sous le plancher ni au-dessus du prix affiché
+function prixOffre(a) {
+  const cur = Number(a.prixVise) || 0, p = plancherDuJour(a);
+  return Math.min(cur, Math.max(Math.round(cur * OFFRE_FAVORI), p ? p.prix : 0));
+}
 // Les étapes d'une annonce en ligne, avec ce qu'il y a à faire et les boutons
 function etapesAnnonce(a) {
   const j = calc(a).enLigne || 0, cur = a.prixVise, p = plancherDuJour(a), nv = prixApresBaisse(a);
-  const offre = Math.min(Number(cur) || 0, Math.max(Math.round((Number(cur) || 0) * OFFRE_FAVORI), p ? p.prix : 0)); // jamais au-dessus du prix affiché
+  const offre = prixOffre(a);
   const baisse = (k, de, titre, deuxieme) => ({
     k, de, titre,
     fait: deuxieme ? '2e baisse faite' : 'Baisse faite',
@@ -208,21 +213,85 @@ function defaireEtape(spec) {
 function messageContreOffre(a, prix) {
   let arg = String(a.annArgument || '').trim();
   if (!arg) {
-    const m = (a.marque || '').trim(), compo = (a.composition || '').trim(), etat = (a.annEtat || '').trim().toLowerCase();
+    const m = (a.marque || '').trim(), compo = (a.composition || '').trim().toLowerCase().replace(/(\d)\s*%/g, '$1 %'), etat = (a.annEtat || '').trim().toLowerCase();
     const bout = [m ? 'de la marque ' + m : '', compo ? 'en ' + compo : '', etat ? etat : ''].filter(Boolean);
     arg = bout.length ? 'Cet article est ' + bout.join(', ') + '.' : '';
   }
   return 'Bonjour, merci pour ton offre ! ' + (arg ? arg + ' ' : '') + 'Le mieux que je puisse faire est ' + euros(prix) + '. Belle journée !';
 }
-// Bloc « Si tu reçois une offre » de la fiche d'un article en ligne
-function blocOffres(a) {
-  const p = plancherDuJour(a);
-  if (!p) return '';
-  return '<div class="card"><div class="bloc-t"><span class="k-l">Si tu reçois une offre</span>'
-    + (p.k == null ? '' : '<span class="sub">palier ×' + p.x.toLocaleString('fr-FR') + '</span>') + '</div>'
-    + '<p style="margin:6px 0 0">✅ <b>' + euros(p.prix) + ' ou plus</b> : accepte.<br>↩ <b>Moins</b> : contre-propose ' + euros(p.prix) + ' avec ce message :</p>'
-    + '<div class="msg">' + esc(messageContreOffre(a, p.prix)) + '</div>'
-    + '<button class="btn sec" style="margin-top:8px" data-msgoffre="' + esc(a.id) + '">Copier ce message</button></div>';
+// ---------- messages à copier dans Vinted, remplis avec ce que l'appli sait de l'article (textes validés le 26/12/2026)
+const PIECES = { pull: 'm', sweat: 'm', polo: 'm', gilet: 'm', cardigan: 'm', pantalon: 'm', jean: 'm', manteau: 'm', blouson: 'm',
+  surchemise: 'f', chemise: 'f', salopette: 'f', robe: 'f', veste: 'f', jupe: 'f', combinaison: 'f', doudoune: 'f' };
+// Même personne sur deux articles : rare et pareil pour tous, donc sur la page Stratégie et pas sur chaque fiche
+const MESSAGE_LOT = 'Bonjour, je vois que deux de mes articles sont dans tes favoris. Si tu prends les deux, tu as 5 % de réduction et un seul envoi à payer. Dis-moi si ça t’intéresse !';
+// Premier mot du titre : « pull », « surchemise »… pour accorder ce / cette, il / elle
+function piece(a) {
+  const mot = sansAccent(String(a.annTitre || a.nom || '')).split(/[^a-z]+/)[0];
+  const f = PIECES[mot] === 'f';
+  return PIECES[mot] ? { nom: mot, f, ce: f ? 'cette' : 'ce' } : { nom: 'article', f: false, ce: 'cet' };
+}
+const sansPoint = t => String(t || '').trim().replace(/[\s.,;]+$/, '');
+const debutMin = t => t.charAt(0).toLowerCase() + t.slice(1);
+const debutMaj = t => t.charAt(0).toUpperCase() + t.slice(1);
+function etatDit(a) {
+  const e = String(a.annEtat || '').trim().toLowerCase(), f = piece(a).f;
+  if (!e) return '';
+  if (e.startsWith('neuf')) return f ? e.replace('neuf', 'neuve') : e;
+  return e === 'satisfaisant' ? 'en état satisfaisant' : 'en ' + e;
+}
+// La pièce en quelques mots : le début de la première ligne de l'annonce, sinon le type et la marque
+function phrasePiece(a) {
+  const p = piece(a), ligne = String(a.annDescription || '').split('\n')[0];
+  const tete = sansPoint(ligne.split(/,?\s+(?:neuf|neuve)(?![a-zà-ÿ])/i)[0]);
+  return (p.f ? 'une ' : 'un ') + (tete ? debutMin(tete) : [p.nom, a.marque].filter(Boolean).join(' '));
+}
+const aNoter = a => sansPoint(a.defauts) ? ' À noter : ' + debutMin(sansPoint(a.defauts)) + '.' : '';
+function messagesDe(a) {
+  if (a.statut === 'envoyer') return [['vente', 'Après la vente', 'Bonjour, merci pour ton achat ! Je prépare ton colis et je le dépose dès que possible. Bonne journée !']];
+  if (a.statut !== 'ligne') return [];
+  const p = piece(a), prix = euros(prixOffre(a)), etat = etatDit(a), compo = sansPoint(a.composition).toLowerCase().replace(/(\d)\s*%/g, '$1 %');
+  const m = lireMesures(a.mesures), mes = [['aisselles', m.aisselles], ['longueur', m.longueur]].filter(x => x[1]).map(x => x[0] + ' ' + x[1] + ' cm').join(', ');
+  const faits = [etat, compo ? 'en ' + compo : '', a.taille ? (etat || compo ? '' : 'en ') + 'taille ' + a.taille + (mes ? ' (' + mes + ')' : '') : ''].filter(Boolean).join(', ');
+  const phrase = phrasePiece(a);
+  const suite = [compo ? (/ en /.test(phrase) ? compo : 'en ' + compo) : '', etat].filter(Boolean).join(', ');
+  const court = [etat, compo ? 'en ' + compo : ''].filter(Boolean).join(', ');
+  const l = [
+    ['info', 'Nouveau favori', 'Bonjour, merci pour le favori ! ' + (faits ? debutMaj(p.ce) + ' ' + p.nom + ' est ' + faits + '.' : '') + aNoter(a) + ' Si tu as une question, je te réponds vite. Bonne continuation !']
+  ];
+  if (prixOffre(a) > 0) l.push(['offre', 'Offre au favori · ' + prix, 'Bonjour, merci d’avoir mis ' + p.ce + ' ' + p.nom + ' en favori ! C’est ' + phrase + (suite ? ', ' + suite : '') + '.' + aNoter(a) + ' Je te propose une offre privée à ' + prix + '. Bonne continuation !']);
+  const mini = plancherDuJour(a);
+  if (mini) {
+    const bas = euros(Math.min(mini.prix, Number(a.prixVise) || mini.prix)); // jamais au-dessus du prix affiché
+    l.push(['contre', 'Offre trop basse · ' + bas, messageContreOffre(a, mini.prix), 'Une offre à ' + bas + ' ou plus : accepte. En dessous, réponds avec ceci.']);
+    l.push(['dernier', '« Ton dernier prix ? » · ' + bas, 'Bonjour, je peux te ' + (p.f ? 'la' : 'le') + ' faire à ' + bas + '.' + (court ? ' ' + (p.f ? 'Elle' : 'Il') + ' est ' + court + '.' : '') + ' Bonne continuation !']);
+  }
+  return l;
+}
+// Prénom tapé sur la fiche : « Bonjour Romain, ». Oublié dès qu'on quitte la fiche, pour ne pas le donner à un autre acheteur.
+function avecPrenom(a, t) {
+  const n = String(V.prenoms[a.id] || '').trim();
+  return n ? t.replace(/^Bonjour,/, () => 'Bonjour ' + debutMaj(n) + ',') : t;
+}
+// Le texte exact d'un message, pour l'afficher et le copier
+function texteMessage(a, k) {
+  const x = messagesDe(a).find(y => y[0] === k);
+  return x ? avecPrenom(a, x[2]).replace(/ (?=[€%!?])/g, '\u00a0') : ''; // jamais un « € » ou un « ! » seul à la ligne
+}
+function blocMessages(a) {
+  const l = messagesDe(a);
+  if (!l.length) return '';
+  const champ = '<label class="f">Prénom <small>seulement si le pseudo le donne clairement</small><input data-prenom="' + esc(a.id) + '" value="' + esc(V.prenoms[a.id] || '') + '" autocomplete="off" autocapitalize="words"></label>';
+  return repli(a, 'messages', 'Messages à copier', '', champ + l.map(([k, titre, , aide]) => '<div class="mess"><div class="bloc-t"><span class="cp-l">' + esc(titre) + '</span><button type="button" class="cop" data-message="' + esc(a.id) + '|' + k + '">Copier</button></div>'
+    + (aide ? '<div class="sub">' + esc(aide) + '</div>' : '')
+    + '<div class="msg" data-msg="' + esc(a.id) + '|' + k + '">' + esc(texteMessage(a, k)) + '</div></div>').join(''));
+}
+async function copierMessage(b) {
+  const [id, k] = b.dataset.message.split('|'), a = ET.articles[id];
+  const t = a && texteMessage(a, k);
+  if (!t) return;
+  if (!(await copier(t))) { toast('Copie impossible : appui long sur le texte', 3000); return; }
+  b.textContent = 'Copié ✓'; b.classList.add('fait');
+  toast('Message copié');
 }
 const moyenne = l => l.length ? l.reduce((s, x) => s + x, 0) / l.length : null;
 const marquesConnues = () => [...new Set(actifs().map(a => (a.marque || '').trim()).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'fr'));
@@ -638,7 +707,7 @@ function ecranFiche(r) {
     + (enLigne ? trioPrix(a) + frisePrix(a) : '<div class="frise">' + frise + '</div>')
     + (enAlerte(a) && !enLigne ? '<p class="warn" style="margin:10px 0 0">En ligne depuis plus de ' + JOURS_ALERTE + ' jours : baisser le prix ?</p>' : '') + '</div>'
     + (aPoster ? blocs : '')
-    + (a.statut === 'ligne' ? blocOffres(a) : '')
+    + blocMessages(a)
     + (suivant ? '<button class="btn acc" data-etape="' + esc(a.id) + '">' + suivant + '</button>' : '<div class="recap">Vente terminée, argent reçu.</div>')
     + (enLigne ? '<details class="card plie-ch"><summary class="k-l">Tous les chiffres</summary><div class="chiffres">' + chiffres.map(x => '<div><span class="k-l">' + x[0] + '</span><b>' + x[1] + '</b></div>').join('') + '</div></details>'
       : '<div class="card chiffres">' + chiffres.map(x => '<div><span class="k-l">' + x[0] + '</span><b>' + x[1] + '</b></div>').join('') + '</div>')
@@ -694,7 +763,7 @@ function lireInfos(f) {
 }
 
 // Blocs repliables de la fiche : l'état ouvert/fermé est gardé quand l'écran se redessine (ouvert d'office seulement pour un article à poster)
-const ouvertRepli = (a, cle) => { const v = V.repli[a.id + '/' + cle]; return v == null ? a.statut === 'poster' : v; };
+const ouvertRepli = (a, cle) => { const v = V.repli[a.id + '/' + cle]; return v == null ? a.statut === 'poster' || (cle === 'messages' && a.statut === 'envoyer') : v; };
 const repli = (a, cle, titre, droite, corps) => '<details class="card repli" data-repli="' + a.id + '/' + cle + '"' + (ouvertRepli(a, cle) ? ' open' : '') + '><summary><span class="k-l">' + titre + '</span>' + (droite ? '<span class="sub">' + droite + '</span>' : '') + '</summary><div class="repli-in">' + corps + '</div></details>';
 
 // Bloc « À remplir par toi » : ce que Claude ne peut pas voir sur la photo
@@ -737,12 +806,6 @@ async function copierChamp(b) {
   V.copies[a.id + '/' + k] = true;
   b.textContent = 'Copié ✓'; b.classList.add('fait');
   toast(nom + ' copié');
-}
-
-async function copierMessageOffre(id) {
-  const a = ET.articles[id], p = a && plancherDuJour(a);
-  if (!p) return;
-  toast((await copier(messageContreOffre(a, p.prix))) ? 'Message copié ✓' : 'Copie impossible : appui long sur le texte', 2500);
 }
 
 function etapeSuivante(id) {
@@ -810,7 +873,8 @@ function ecranStrategie() {
       '×1,7 veut dire : tu reçois 1,7 fois ce que tu as payé chez Noz.')
     + r('⭐', 'Les favoris', 'un favori, c’est quelqu’un d’intéressé : un message à J0, une seule offre à J2-3, puis rien.',
       'Relancer plusieurs fois agace les acheteurs. Une offre à -12 % avec une phrase sur l’article donne une vraie raison d’acheter, sans pression. Attendu : 2 à 4 ventes pour 100 offres, c’est un petit levier. Le prix, les photos et les 2 premiers jours pèsent plus.',
-      'J0, message d’info (mesures, état, envoi). J2-3, une seule offre privée à environ -12 % du prix affiché. Pas de deuxième message.')
+      'J0, message d’info (mesures, état, envoi). J2-3, une seule offre privée à environ -12 % du prix affiché. Pas de deuxième message.',
+      'La même personne a mis deux de tes articles en favori ?<div class="msg">' + esc(MESSAGE_LOT) + '</div><button type="button" class="btn sec" style="margin-top:8px" data-lot>Copier ce message</button>')
     + r('🔻', 'Les baisses de prix', 'une baisse de 10 % à J7, une autre à J14, une décision à J21.',
       'Vinted prévient les favoris à chaque baisse : c’est une relance gratuite. Le prix pèse plus que tout le reste dans la vente.',
       'à J7, baisse de 10 % si l’article a des vues mais aucune offre (' + euros(p[0].prix) + ' → ' + euros(p[1].prix) + ' dans l’exemple). À J14, une 2e baisse' + (p[2].prix < p[1].prix ? ' (' + euros(p[1].prix) + ' → ' + euros(p[2].prix) + ')' : ' seulement s’il reste de la marge (dans l’exemple, non)') + '. L’appli ne baisse jamais jusqu’à laisser moins de 10 % de marge au-dessus du plancher : sur les petits prix, la baisse est donc plus petite, voire absente.')
@@ -818,7 +882,7 @@ function ecranStrategie() {
       '<ul class="menu"><li><b>A. Baisser jusqu’à ×1,3</b> : l’article a des vues et des favoris</li><li><b>B. Republier</b> : 0 à 2 favoris, une seule fois, nouvelles photos et nouveau titre</li><li><b>C. Faire un lot</b> : quelqu’un achète déjà un autre de tes pulls</li><li><b>D. Boost payant</b> : beaucoup de favoris et au moins 8 € de marge, test sur un seul article</li><li><b>E. Leboncoin</b> : plus de 3 semaines sans vente après A</li><li><b>F. Garder ou donner</b> : gain sous 4 € même au plancher</li></ul>')
     + r('💬', 'Quand je reçois une offre', 'au plancher ou au-dessus, j’accepte. En dessous, je contre-propose le plancher.',
       'Le plancher est déjà ton gain minimum : inutile de grappiller 1 à 3 €. Sous le plancher, même une offre très basse mérite une contre-offre, car certains acheteurs testent avant d’accepter.',
-      'réponds sous 24 h (matin et soir). Le message de contre-offre explique le prix : qualité, prix neuf, état. Il se copie depuis la fiche de l’article.')
+      'réponds sous 24 h (matin et soir). Le message de contre-offre explique le prix : qualité, prix neuf, état. Il se copie depuis la fiche de l’article, dans « Messages à copier ».')
     + r('📸', 'Publier et republier', 'Claude prépare l’annonce, tu publies toi-même. Republier, une seule fois.',
       'Les conditions Vinted interdisent les outils externes et recréer plusieurs fois la même annonce. Republier fait aussi perdre les favoris et les vues.',
       'republier seulement entre J7 et J10, avec 0 à 2 favoris : supprimer l’ancienne annonce, nouvelles photos, nouveau titre et nouvelle description.')
@@ -966,7 +1030,8 @@ document.addEventListener('click', ev => {
   else if (d.copier) copierChamp(b);
   else if (d.fait) faireEtape(d.fait);
   else if (d.defait) defaireEtape(d.defait);
-  else if (d.msgoffre) copierMessageOffre(d.msgoffre);
+  else if (d.lot !== undefined) copier(MESSAGE_LOT).then(ok => toast(ok ? 'Message copié ✓' : 'Copie impossible : appui long sur le texte', 2500));
+  else if (d.message) copierMessage(b);
   else if (d.cle !== undefined) ouvrirFeuille('cle');
   else if (d.fermer !== undefined) fermerFeuille();
   else if (b.id === 'retour') history.length > 1 ? history.back() : aller(route().ecran === 'strategie' ? '#accueil' : '#liste');
@@ -975,7 +1040,15 @@ document.addEventListener('click', ev => {
 // ouvert ou fermé : retenu pour que l'écran redessiné après un envoi au Sheet ne referme rien
 document.addEventListener('toggle', ev => { const d = ev.target; if (d && d.dataset && d.dataset.repli) V.repli[d.dataset.repli] = d.open; }, true);
 $('#prise').addEventListener('change', ev => photoChoisie(ev.target.files[0]));
-window.addEventListener('hashchange', () => { if (!V.feuille) rendre(); });
+window.addEventListener('hashchange', () => { if (!V.feuille) { V.prenoms = {}; rendre(); } });
+// Le prénom se reporte dans les messages pendant qu'on le tape, sans redessiner l'écran
+document.addEventListener('input', ev => {
+  const id = ev.target.dataset && ev.target.dataset.prenom;
+  if (!id) return;
+  V.prenoms[id] = ev.target.value;
+  document.querySelectorAll('[data-msg^="' + id + '|"]').forEach(z => { z.textContent = texteMessage(ET.articles[id], z.dataset.msg.split('|')[1]); });
+  document.querySelectorAll('[data-message^="' + id + '|"]').forEach(b => { b.textContent = 'Copier'; b.classList.remove('fait'); });
+});
 window.addEventListener('online', synchro);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') synchro(); });
 
