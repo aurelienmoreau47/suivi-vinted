@@ -99,8 +99,9 @@ function calc(a) {
 const enAlerte = a => { const j = calc(a).enLigne; return j != null && j > JOURS_ALERTE; };
 
 // ---------- prix plancher et calendrier d'une annonce (marche à suivre V3 du 19/12/2026, voir strategie-vinted.md du Jarvis)
-// Plancher : ×1,7 jusqu'à J7, ×1,5 de J8 à J21, ×1,3 seulement si on choisit l'option A du menu de J21.
-const PALIERS = [{ x: 1.7 }, { x: 1.5 }, { x: 1.3 }];
+// Plancher fixe (26/12/2026) : ×1,7 du prix payé. Il ne dépend ni du prix affiché, ni de l'âge de l'annonce.
+// Il ne change que si on choisit soi-même l'option A du menu de J21 (×1,3).
+const PALIERS = [{ x: 1.7 }, { x: 1.3 }];
 const GAIN_MINI = 4;
 const MARGE = 0.9;          // une baisse ne laisse jamais moins de 10 % de marge au-dessus du plancher (prix affiché ≥ plancher ÷ 0,9)
 const BAISSE = 0.9;         // chaque baisse publique : -10 %
@@ -111,43 +112,34 @@ const ajouterFait = (a, k) => { const l = String(a.faits || '').split(',').filte
 const retirerFait = (a, k) => String(a.faits || '').split(',').filter(x => x && x !== k).join(',');
 function prixPalier(a, k) {
   const paye = Number(a.prixPaye) || 0;
-  let p = Math.max(Math.round(paye * PALIERS[k].x), Math.ceil(paye + GAIN_MINI));
-  if (!vide(a.prixVise)) p = Math.min(p, a.prixVise);
-  return p;
+  return Math.max(Math.round(paye * PALIERS[k].x), Math.ceil(paye + GAIN_MINI));
 }
-const indexPalier = (a, j) => aFait(a, 'A') ? 2 : (j <= 7 ? 0 : 1);
-// Articles payés : plancher calculé du jour. Articles sans prix payé (objets de la maison) : le plancher noté dans l'annonce.
+const indexPalier = a => aFait(a, 'A') ? 1 : 0;
+// Articles payés : plancher calculé sur le prix payé. Articles sans prix payé (objets de la maison) : le plancher noté dans l'annonce.
 function plancherDuJour(a) {
   const paye = Number(a.prixPaye) || 0;
   if (paye <= 0) return vide(a.prixPlancher) ? null : { prix: Number(a.prixPlancher), k: null };
-  const j = a.statut === 'ligne' && a.poste ? ecartJours(a.poste, aujourdhui()) : 0;
-  const k = indexPalier(a, j);
-  const suite = k === 0 ? { jours: 8 - j, prix: prixPalier(a, 1) } : null;
-  return { prix: prixPalier(a, k), k, j, x: PALIERS[k].x, suite };
-}
-// Plancher utilisé pour calculer une baisse : celui de la période qui suit (×1,5, ou ×1,3 après l'option A)
-function plancherBaisses(a) {
-  const paye = Number(a.prixPaye) || 0;
-  if (paye > 0) return prixPalier(a, aFait(a, 'A') ? 2 : 1);
-  return vide(a.prixPlancher) ? 0 : Number(a.prixPlancher);
+  const k = indexPalier(a);
+  return { prix: prixPalier(a, k), k, x: PALIERS[k].x };
 }
 // Prix après une baisse de 10 %, sans passer sous plancher ÷ 0,9. null = plus de baisse possible.
 function prixApresBaisse(a) {
   const cur = Number(a.prixVise);
   if (!(cur > 0)) return null;
-  const prix = Math.max(Math.round(cur * BAISSE), Math.ceil(plancherBaisses(a) / MARGE));
+  const p = plancherDuJour(a);
+  const prix = Math.max(Math.round(cur * BAISSE), Math.ceil((p ? p.prix : 0) / MARGE));
   return prix < cur ? prix : null;
 }
 // Prix affiché de départ : plancher ÷ 0,8 (une offre à -20 % tombe sur le plancher)
 function prixDepart(a) {
   const paye = Number(a.prixPaye) || 0;
   if (paye <= 0) return vide(a.prixPlancher) ? null : Math.round(a.prixPlancher / 0.8);
-  return Math.round(prixPalier(Object.assign({}, a, { prixVise: null }), 0) / 0.8);
+  return Math.round(prixPalier(a, 0) / 0.8);
 }
 // Les étapes d'une annonce en ligne, avec ce qu'il y a à faire et les boutons
 function etapesAnnonce(a) {
   const j = calc(a).enLigne || 0, cur = a.prixVise, p = plancherDuJour(a), nv = prixApresBaisse(a);
-  const offre = Math.max(Math.round((Number(cur) || 0) * OFFRE_FAVORI), p ? p.prix : 0);
+  const offre = Math.min(Number(cur) || 0, Math.max(Math.round((Number(cur) || 0) * OFFRE_FAVORI), p ? p.prix : 0)); // jamais au-dessus du prix affiché
   const baisse = (k, de, titre, deuxieme) => ({
     k, de, titre,
     fait: deuxieme ? '2e baisse faite' : 'Baisse faite',
@@ -164,8 +156,8 @@ function etapesAnnonce(a) {
       btns: [['Offre envoyée', 'fav', ''], ['Aucun favori', 'fav', '']] },
     baisse('j7', 7, 'J7 · Baisse de 10 %', false),
     baisse('j14', 14, 'J14 · 2e baisse de 10 %', true),
-    { k: 'j21', de: 21, titre: 'J21 · Tu décides', fait: aFait(a, 'A') ? 'Option A choisie : plancher ×1,3 (' + euros(prixPalier(a, 2)) + ')' : 'Décision prise', avenir: 'menu de 6 options',
-      todo: 'Sans vente après 3 semaines, choisis une option :<ul class="menu"><li><b>A</b> baisser jusqu’au plancher ×1,3 (' + euros(prixPalier(a, 2)) + ')</li><li><b>B</b> republier, une seule fois, 0 à 2 favoris</li><li><b>C</b> lot avec un acheteur en cours</li><li><b>D</b> Boost payant, testé sur un seul article</li><li><b>E</b> Leboncoin</li><li><b>F</b> garder ou donner</li></ul>',
+    { k: 'j21', de: 21, titre: 'J21 · Tu décides', fait: aFait(a, 'A') ? 'Option A choisie : plancher ×1,3 (' + euros(prixPalier(a, 1)) + ')' : 'Décision prise', avenir: 'menu de 6 options',
+      todo: 'Sans vente après 3 semaines, choisis une option :<ul class="menu"><li><b>A</b> baisser jusqu’au plancher ×1,3 (' + euros(prixPalier(a, 1)) + ')</li><li><b>B</b> republier, une seule fois, 0 à 2 favoris</li><li><b>C</b> lot avec un acheteur en cours</li><li><b>D</b> Boost payant, testé sur un seul article</li><li><b>E</b> Leboncoin</li><li><b>F</b> garder ou donner</li></ul>',
       btns: [['Option A : plancher ×1,3', 'A', ''], ['J’ai choisi une autre option', 'j21', '']] }
   ];
 }
@@ -759,7 +751,7 @@ function courbeExemple() {
   ex.prixVise = prixDepart(ex);
   const pts = [{ j: 0, prix: ex.prixVise, pl: prixPalier(ex, 0) }];
   let cur = Object.assign({}, ex);
-  [7, 14].forEach(j => { const nv = prixApresBaisse(cur); if (nv) cur = Object.assign({}, cur, { prixVise: nv }); pts.push({ j, prix: cur.prixVise, pl: prixPalier(cur, 1) }); });
+  [7, 14].forEach(j => { const nv = prixApresBaisse(cur); if (nv) cur = Object.assign({}, cur, { prixVise: nv }); pts.push({ j, prix: cur.prixVise, pl: prixPalier(cur, 0) }); });
   const W = 330, H = 190, g = 34, d = 8, bas = H - 26, haut = 22;
   const vmax = Math.max(...pts.map(p => p.prix)) + 1, vmin = Math.min(...pts.map(p => p.pl), ex.prixPaye) - 1;
   const X = j => g + (W - g - 12) * j / 25, Y = v => haut + (bas - haut) * (vmax - v) / (vmax - vmin);
@@ -787,22 +779,22 @@ function ecranStrategie() {
     + (exemple ? '<div class="ex">' + exemple + '</div>' : '') + '</details>';
   return '<div class="card"><b>Comment je vends sur Vinted</b><p class="sub" style="margin:4px 0 0">Pour chaque règle : l’idée en bref, pourquoi, et quoi faire. Touche un titre pour l’ouvrir. Dans la fiche d’un article, le calendrier te dit quoi faire chaque jour.</p></div>'
     + '<div class="card"><div class="k-l">Le prix d’un article dans le temps (exemple payé 9 €)</div>' + c.svg
-    + '<p class="sub" style="margin:2px 0 0"><span style="color:var(--s-ligne)">━</span> prix affiché sur Vinted &nbsp; <span style="color:var(--s-envoyer)">┅</span> prix en dessous duquel tu ne vends pas. L’écart entre les deux est ta marge de négociation : il se resserre avec le temps, parce qu’un article ancien doit partir.</p></div>'
+    + '<p class="sub" style="margin:2px 0 0"><span style="color:var(--s-ligne)">━</span> prix affiché sur Vinted &nbsp; <span style="color:var(--s-envoyer)">┅</span> prix en dessous duquel tu ne vends pas. L’écart entre les deux est ta marge de négociation : il se resserre quand tu baisses le prix affiché, mais le plancher, lui, ne bouge pas.</p></div>'
     + '<div class="card">'
     + r('🏷️', 'Le prix de départ', 'tu affiches un quart de plus que ton plancher, pour qu’une offre classique tombe pile dessus.',
       'Les acheteurs offrent en général 20 à 40 % sous le prix affiché. Avec prix affiché = plancher ÷ 0,8, une offre à -20 % arrive exactement au plancher : tu acceptes sans discuter.',
       'jamais plus de 10 % au-dessus du prix du marché (au-delà, moins d’articles partent : 20 % en 7 jours contre 28 % au prix du marché). Pas de prix gonflé pour faire « premium ».',
       'Exemple : Barbuti, plancher 20 €, affiché 25 €, vendu 20 € en 2 jours.', true)
-    + r('📉', 'Le plancher, selon l’âge de l’annonce', 'plus l’annonce est vieille, moins tu exiges. Jamais moins de 4 € de gain.',
-      'Les 2 premiers jours vendent le mieux, donc on tient la marge au début. Ensuite un article qui dort coûte de l’argent immobilisé et la saison des pulls s’arrête vers fin janvier.',
-      '<table class="tabs"><tr><th>Jours en ligne</th><th>Plancher</th></tr><tr><td>J0 à J7</td><td>×1,7 ce que tu as payé</td></tr><tr><td>J8 à J21</td><td>×1,5</td></tr><tr><td>Après J21, si option A</td><td>×1,3</td></tr></table>',
+    + r('📉', 'Le plancher ne bouge pas', '×1,7 ce que tu as payé, du premier au dernier jour. Jamais moins de 4 € de gain.',
+      'Baisser le prix affiché ne change pas ton plancher : tu sais toujours en dessous de quel prix tu ne vends pas.',
+      '<table class="tabs"><tr><th>Situation</th><th>Plancher</th></tr><tr><td>Tout le temps</td><td>×1,7 ce que tu as payé</td></tr><tr><td>Après J21, si tu choisis l’option A</td><td>×1,3</td></tr></table>',
       '×1,7 veut dire : tu reçois 1,7 fois ce que tu as payé chez Noz.')
     + r('⭐', 'Les favoris', 'un favori, c’est quelqu’un d’intéressé : un message à J0, une seule offre à J2-3, puis rien.',
       'Relancer plusieurs fois agace les acheteurs. Une offre à -12 % avec une phrase sur l’article donne une vraie raison d’acheter, sans pression. Attendu : 2 à 4 ventes pour 100 offres, c’est un petit levier. Le prix, les photos et les 2 premiers jours pèsent plus.',
       'J0, message d’info (mesures, état, envoi). J2-3, une seule offre privée à environ -12 % du prix affiché. Pas de deuxième message.')
     + r('🔻', 'Les baisses de prix', 'une baisse de 10 % à J7, une autre à J14, une décision à J21.',
       'Vinted prévient les favoris à chaque baisse : c’est une relance gratuite. Le prix pèse plus que tout le reste dans la vente.',
-      'à J7, baisse de 10 % si l’article a des vues mais aucune offre (' + euros(p[0].prix) + ' → ' + euros(p[1].prix) + ' dans l’exemple). À J14, une 2e baisse (' + euros(p[1].prix) + ' → ' + euros(p[2].prix) + '). L’appli ne baisse jamais jusqu’à laisser moins de 10 % de marge au-dessus du plancher : sur les petits prix, la baisse est donc plus petite, voire absente.')
+      'à J7, baisse de 10 % si l’article a des vues mais aucune offre (' + euros(p[0].prix) + ' → ' + euros(p[1].prix) + ' dans l’exemple). À J14, une 2e baisse' + (p[2].prix < p[1].prix ? ' (' + euros(p[1].prix) + ' → ' + euros(p[2].prix) + ')' : ' seulement s’il reste de la marge (dans l’exemple, non)') + '. L’appli ne baisse jamais jusqu’à laisser moins de 10 % de marge au-dessus du plancher : sur les petits prix, la baisse est donc plus petite, voire absente.')
     + r('🧭', 'J21 : le menu de décision', 'trois semaines sans vente, tu choisis une option, jamais au feeling.', '',
       '<ul class="menu"><li><b>A. Baisser jusqu’à ×1,3</b> : l’article a des vues et des favoris</li><li><b>B. Republier</b> : 0 à 2 favoris, une seule fois, nouvelles photos et nouveau titre</li><li><b>C. Faire un lot</b> : quelqu’un achète déjà un autre de tes pulls</li><li><b>D. Boost payant</b> : beaucoup de favoris et au moins 8 € de marge, test sur un seul article</li><li><b>E. Leboncoin</b> : plus de 3 semaines sans vente après A</li><li><b>F. Garder ou donner</b> : gain sous 4 € même au plancher</li></ul>')
     + r('💬', 'Quand je reçois une offre', 'au plancher ou au-dessus, j’accepte. En dessous, je contre-propose le plancher.',
