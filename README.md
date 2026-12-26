@@ -3,7 +3,7 @@
 Appli de suivi des articles achetés chez Noz et revendus sur Vinted. Page web installable sur le téléphone (Xiaomi 13T Pro, Android), données dans un Google Sheet du compte perso d'Aurélien. Projet : `jarvis-starter-kit/context/projet-noz-vinted/README.md`.
 
 ## Fichiers
-- `index.html`, `app.js` : l'appli (5 écrans : Accueil, Ajout chez Noz, Articles, Fiche article, Par marque).
+- `index.html`, `app.js` : l'appli (5 écrans : Accueil, Articles, Stratégie, Ajout, Fiche article ; page « Par marque » retirée en version 10).
 - `sw.js` : fait marcher l'appli sans réseau. Changer `CACHE` à chaque version publiée.
 - `apps-script/Code.gs` : programme du Google Sheet (onglets « Articles » et « Journal », jamais effacés).
 - `tests/` : `node tests/test-script.js` (47 vérifications du programme du Sheet) ; `node tests/serveur-test.js 8777` (aperçu avec articles fictifs, http://localhost:8777/?k=cle-essai, config « suivi-vinted » du launch.json du Jarvis).
@@ -11,6 +11,9 @@ Appli de suivi des articles achetés chez Noz et revendus sur Vinted. Page web i
 ## Parcours d'un article
 À poster (ajout chez Noz) → En ligne (marque + prix demandé) → À envoyer (prix vendu + frais) → Envoyé → Terminé (argent reçu). Bouton « Revenir » pour corriger une étape. « Supprimer » = statut « Supprimé » dans le Sheet, rien n'est effacé.
 Plus-value = prix vendu − prix payé − frais. Multiple = prix vendu ÷ prix payé. Alerte si en ligne depuis plus de 30 jours.
+
+## Deux côtés séparés (version 10, préparée le 26/12/2026)
+« Achat-revente Noz » (vert) et « Placard » (violet, vêtements qu'on avait déjà). Listes, compteurs, totaux et graphique ne portent que sur le côté choisi (`duCote()`), retenu d'une ouverture à l'autre (`sv-cote`). Règle : prix payé = 0 → placard, sinon Noz (case vide = Noz). Aucune colonne ajoutée, programme du Sheet inchangé. L'ajout au placard ne demande pas de prix payé ; pour changer un article de côté, « Modifier » puis le prix payé. Placard : pas de multiple, d'argent immobilisé ni de page Stratégie. Barre du bas identique des deux côtés (Accueil, Ajouter au centre, Articles) ; la Stratégie s'ouvre par un bouton en bas de l'accueil Noz.
 
 ## Photos (version 2, préparée le 15/12/2026)
 Une photo par article, prise à l'ajout chez Noz ou depuis la fiche (« Ajouter une photo », « Changer »). Le téléphone la réduit (1000 px, plus une vignette de 160 px), la garde dans sa mémoire (IndexedDB, base « suivi-vinted ») et l'envoie dès que ça capte : le script la range dans le dossier Drive privé « Suivi Noz Vinted - photos » et la colonne « Photo » du Sheet donne son lien. Si le téléphone perd ses photos, l'appli les redemande au Drive (seulement les fichiers de ce dossier). Rien n'est jamais effacé du Drive, même en changeant de photo.

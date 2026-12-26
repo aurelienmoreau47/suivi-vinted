@@ -38,7 +38,12 @@ const F = [ // nom, marque, taille, payé, visé, vendu, frais, statut, achat (j
   ['Polo piqué', 'Lacoste', 'L', 10, 25, 24, 0.5, 'termine', 80, 78, 65, 64, 60],
   ['Chemise oxford', 'Ralph Lauren', 'M', 9, 24, 22, 0.5, 'termine', 110, 105, 95, 94, 90],
   ['Pull zippé', 'Celio', 'L', 12, 20, 11, 0.5, 'termine', 140, 135, 125, 124, 120],
-  ['Sweat logo', 'Tommy Hilfiger', 'XL', 8, 20, 19, 0, 'termine', 170, 165, 150, 149, 145]
+  ['Sweat logo', 'Tommy Hilfiger', 'XL', 8, 20, 19, 0, 'termine', 170, 165, 150, 149, 145],
+  // placard : vêtements qu'on avait déjà (prix payé 0)
+  ['Salopette de ski', 'Decathlon', '16 ans', 0, 12, null, null, 'ligne', 8, 8, null, null, null],
+  ['Sweat noir', 'Not Venomous', 'S', 0, 9, null, null, 'ligne', 8, 8, null, null, null],
+  ['Combinaison de ski enfant', 'Snowkool', '4 ans', 0, 14, null, null, 'ligne', 0, 0, null, null, null],
+  ['Robe fleurie', 'Kiabi', 'M', 0, 10, 8, 0.5, 'envoyer', 12, 11, 1, null, null]
 ];
 if (!VIDE) {
   const ops = F.map((x, i) => {

@@ -5,7 +5,7 @@
 const URL_SCRIPT_EN_LIGNE = 'https://script.google.com/macros/s/AKfycbzeQvWj5CJ8F9Aof4np8ku_PEFyjVRfp_LY_yP_-mBIgBFFEYKIpSvLljRdPd4NsfwQ/exec'; // adresse /exec du script Google (voir README)
 const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 const URL_SCRIPT = LOCAL ? location.origin + '/exec' : URL_SCRIPT_EN_LIGNE;
-const K_CLE = 'sv-cle', K_ETAT = 'sv-etat';
+const K_CLE = 'sv-cle', K_ETAT = 'sv-etat', K_COTE = 'sv-cote';
 const JOURS_ALERTE = 30;
 const ETAPES = ['poster', 'ligne', 'envoyer', 'envoye', 'termine'];
 const NOMS = { poster: 'À poster', ligne: 'En ligne', envoyer: 'À envoyer', envoye: 'Envoyé', termine: 'Terminé' };
@@ -30,6 +30,7 @@ const ICONES = {
 const CHAMPS_ANNONCE = [['annTitre', 'Titre', 1], ['annDescription', 'Description', 1], ['annCategorie', 'Catégorie'], ['marque', 'Marque', 1], ['taille', 'Taille'],
   ['annEtat', 'État'], ['annCouleur', 'Couleur'], ['annMatiere', 'Matière'], ['prixVise', 'Prix', 1], ['annColis', 'Format du colis']];
 const ICONE_PHOTO =svg('<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>');
+const ICONE_STRATEGIE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M9 8h6M9 12h6"/></svg>';
 const icone = (s, taille) => '<span class="ico" style="background:color-mix(in srgb,' + couleur(s) + ' 16%,transparent);color:' + couleur(s) + (taille ? ';width:' + taille + 'px;height:' + taille + 'px' : '') + '">' + ICONES[s] + '</span>';
 // Couleur de la pastille de marque : toujours la même pour une marque donnée
 const TEINTES = ['#2A6A9E', '#7B4FA0', '#B4521E', '#2F7A4B', '#A03A5A', '#5F6E1F', '#3B5BA9', '#8A6A2B', '#1F7A7A', '#9E3B2F'];
@@ -52,7 +53,7 @@ function lireCle() {
 let CLE = lireCle();
 const ET = Object.assign({ articles: {}, file: [], photos: [], synchro: 0 }, lire(K_ETAT, {})); // photos : articles dont la photo attend d'être envoyée
 const sauver = () => ecrire(K_ETAT, ET);
-const V = { repli: {}, enCours: false, horsLigne: false, erreur: null, feuille: null, taille: '', dernierAjout: [], copies: {} };
+const V = { cote: lire(K_COTE, 'noz') === 'placard' ? 'placard' : 'noz', repli: {}, enCours: false, horsLigne: false, erreur: null, feuille: null, taille: '', dernierAjout: [], copies: {} };
 
 // ---------- petits outils
 const $ = s => document.querySelector(s);
@@ -84,7 +85,14 @@ const pill = s => '<span class="pill" style="background:' + couleur(s) + '">' + 
 const pluriel = (n, mot, motPl) => n + ' ' + (n > 1 ? (motPl || mot + 's') : mot);
 
 // ---------- calculs
+// Deux côtés jamais mélangés, ni dans les listes ni dans les chiffres : « noz » (acheté pour revendre) et « placard »
+// (vêtements qu'on avait déjà). Un article est du placard si son prix payé est 0 ; une case vide reste côté Noz.
+const estPlacard = a => !vide(a.prixPaye) && Number(a.prixPaye) === 0;
+const coteDe = a => estPlacard(a) ? 'placard' : 'noz';
 const actifs = () => Object.values(ET.articles).filter(a => a && a.statut !== 'supprime');
+const duCote = () => actifs().filter(a => coteDe(a) === V.cote);
+const quand = (a, k) => k === 'achete' && estPlacard(a) ? 'Ajouté' : QUAND[k];
+function choisirCote(c) { if (V.cote !== c) { V.cote = c; ecrire(K_COTE, c); } }
 const estVendu = a => VENDUS.includes(a.statut) && !vide(a.prixVendu);
 function calc(a) {
   const v = estVendu(a);
@@ -149,6 +157,7 @@ function etapesAnnonce(a) {
       : 'Le prix est déjà proche du plancher : une baisse ne laisserait plus de marge pour négocier. On ne baisse pas.',
     btns: nv ? [['Je l’ai baissé à ' + euros(nv), k, nv], ['Pas de baisse', k, '']] : [['D’accord', k, '']]
   });
+  const placard = estPlacard(a);
   return [
     { k: 'pub', de: 0, titre: 'J0 · Publié', auto: true, fait: 'Message d’info envoyé au favori, sans pression' },
     { k: 'fav', de: 2, titre: 'J2-3 · Offre au favori', fait: 'Offre privée envoyée', avenir: 'une offre privée à ' + euros(offre) + ' (-12 %)',
@@ -156,9 +165,9 @@ function etapesAnnonce(a) {
       btns: [['Offre envoyée', 'fav', ''], ['Aucun favori', 'fav', '']] },
     baisse('j7', 7, 'J7 · Baisse de 10 %', false),
     baisse('j14', 14, 'J14 · 2e baisse de 10 %', true),
-    { k: 'j21', de: 21, titre: 'J21 · Tu décides', fait: aFait(a, 'A') ? 'Option A choisie : plancher ×1,3 (' + euros(prixPalier(a, 1)) + ')' : 'Décision prise', avenir: 'menu de 6 options',
-      todo: 'Sans vente après 3 semaines, choisis une option :<ul class="menu"><li><b>A</b> baisser jusqu’au plancher ×1,3 (' + euros(prixPalier(a, 1)) + ')</li><li><b>B</b> republier, une seule fois, 0 à 2 favoris</li><li><b>C</b> lot avec un acheteur en cours</li><li><b>D</b> Boost payant, testé sur un seul article</li><li><b>E</b> Leboncoin</li><li><b>F</b> garder ou donner</li></ul>',
-      btns: [['Option A : plancher ×1,3', 'A', ''], ['J’ai choisi une autre option', 'j21', '']] }
+    { k: 'j21', de: 21, titre: 'J21 · Tu décides', fait: aFait(a, 'A') ? 'Option A choisie : plancher ×1,3 (' + euros(prixPalier(a, 1)) + ')' : 'Décision prise', avenir: placard ? 'baisser, republier, donner…' : 'menu de 6 options',
+      todo: placard ? 'Sans vente après 3 semaines, choisis :<ul class="menu"><li>baisser jusqu’à ton prix mini</li><li>republier, une seule fois, 0 à 2 favoris</li><li>le mettre sur Leboncoin</li><li>le garder ou le donner</li></ul>' : 'Sans vente après 3 semaines, choisis une option :<ul class="menu"><li><b>A</b> baisser jusqu’au plancher ×1,3 (' + euros(prixPalier(a, 1)) + ')</li><li><b>B</b> republier, une seule fois, 0 à 2 favoris</li><li><b>C</b> lot avec un acheteur en cours</li><li><b>D</b> Boost payant, testé sur un seul article</li><li><b>E</b> Leboncoin</li><li><b>F</b> garder ou donner</li></ul>',
+      btns: placard ? [['J’ai décidé', 'j21', '']] : [['Option A : plancher ×1,3', 'A', ''], ['J’ai choisi une autre option', 'j21', '']] }
   ];
 }
 // Ligne du temps de la fiche : ce qui est fait, ce qu'il y a à faire aujourd'hui, ce qui vient
@@ -270,7 +279,7 @@ async function synchro() {
   }
   V.enCours = false;
   rendreSync();
-  if (!V.feuille && ['accueil', 'liste', 'marques', 'strategie', 'fiche'].includes(route().ecran)) rendre(); // jamais pendant une saisie
+  if (!V.feuille && ['accueil', 'liste', 'strategie', 'fiche'].includes(route().ecran)) rendre(); // jamais pendant une saisie
   if (encore || V.aRefaire) synchro();
 }
 // Un appel au programme du Sheet ; une erreur s'il ne répond pas « ok »
@@ -399,22 +408,27 @@ function route() {
   const h = decodeURIComponent(location.hash.slice(1)), [e, x] = h.split('/');
   if (e === 'fiche' && x && ET.articles[x]) return { ecran: 'fiche', id: x };
   if (e === 'liste') return { ecran: 'liste', filtre: ETAPES.includes(x) || x === 'alerte' ? x : 'tous' };
-  if (e === 'ajout' || e === 'marques' || e === 'strategie') return { ecran: e };
+  if (e === 'ajout' || e === 'strategie') return { ecran: e };
   return { ecran: 'accueil' };
 }
 const aller = h => { if (location.hash !== h) location.hash = h; else rendre(); };
 
 function rendre() {
   const r = route();
-  const ecrans = { accueil: ecranAccueil, liste: ecranListe, ajout: ecranAjout, marques: ecranMarques, strategie: ecranStrategie, fiche: ecranFiche };
-  const titres = { accueil: 'Reventes', liste: 'Articles', ajout: 'Ajout chez Noz', marques: 'Par marque', strategie: 'Ma stratégie', fiche: 'Article' };
+  const ecrans = { accueil: ecranAccueil, liste: ecranListe, ajout: ecranAjout, strategie: ecranStrategie, fiche: ecranFiche };
+  if (r.ecran === 'fiche') choisirCote(coteDe(ET.articles[r.id])); // la fiche ouvre le bon côté
+  if (r.ecran === 'strategie') choisirCote('noz');                 // la stratégie ne concerne que l'achat-revente
+  const pl = V.cote === 'placard';
+  document.documentElement.classList.toggle('placard', pl);
+  $('meta[name=theme-color]').content = pl ? '#5A3A63' : '#1F4D45';
+  const titres = { accueil: pl ? 'Placard' : 'Achat-revente', liste: pl ? 'Articles du placard' : 'Articles Noz', ajout: pl ? 'Ajout au placard' : 'Ajout chez Noz', strategie: 'Ma stratégie', fiche: 'Article' };
   $('#titre').textContent = r.ecran === 'fiche' ? ET.articles[r.id].nom || 'Article' : titres[r.ecran];
-  $('#retour').hidden = r.ecran !== 'fiche';
+  $('#retour').hidden = !['fiche', 'strategie'].includes(r.ecran);
   document.querySelectorAll('#nav [data-n]').forEach(b => b.classList.toggle('on', b.dataset.n === r.ecran));
   const arrivee = r.ecran !== V.ecran; // animations seulement en arrivant sur l'écran, pas après un envoi au Sheet
   V.ecran = r.ecran;
   const app = $('#app');
-  app.innerHTML = ecrans[r.ecran](r);
+  app.innerHTML = (['accueil', 'liste', 'ajout'].includes(r.ecran) ? choixCote() : '') + ecrans[r.ecran](r);
   app.classList.toggle('anim', arrivee);
   if (arrivee && r.ecran === 'accueil') defiler(app);
   if (r.ecran === 'ajout') brancherAjout();
@@ -422,9 +436,15 @@ function rendre() {
   rendreSync();
 }
 
+// Le bouton à deux positions en haut de l'accueil, de la liste et de l'ajout
+function choixCote() {
+  const b = (c, t) => '<button type="button" data-cote="' + c + '" class="' + (V.cote === c ? 'on' : '') + '" aria-pressed="' + (V.cote === c) + '">' + t + '</button>';
+  return '<div class="cotes">' + b('noz', 'Achat-revente Noz') + b('placard', 'Placard') + '</div>';
+}
+
 // ---------- écran Accueil
 function ecranAccueil() {
-  const l = actifs(), par = {};
+  const l = duCote(), par = {}, pl = V.cote === 'placard';
   ETAPES.forEach(s => { par[s] = l.filter(a => a.statut === s); });
   const vendus = l.filter(estVendu);
   const mois = aujourdhui().slice(0, 7);
@@ -438,24 +458,28 @@ function ecranAccueil() {
   const premier = l.map(a => a.achete).filter(Boolean).sort()[0];
 
   const relier = URL_SCRIPT && (!CLE || V.cleRefusee) ? '<div class="card"><b>' + (V.cleRefusee ? 'Lien refusé par ton Google Sheet.' : 'Appli pas encore reliée à ton Google Sheet.') + '</b><p class="sub" style="margin:4px 0 10px">Colle une fois ton lien d’installation (celui qui finit par ?k=…).</p><button class="btn acc" data-cle>Coller mon lien</button></div>' : '';
+  if (!l.length && pl) return relier + '<div class="card vide"><p><b>Rien dans le placard pour l’instant.</b></p><p>Ajoute ici les vêtements que vous aviez déjà et que vous vendez.</p><button class="btn acc" data-go="#ajout">Ajouter un vêtement</button></div>';
   if (!l.length) return relier + '<div class="card vide"><p><b>Aucun article pour l’instant.</b></p><p>Chez Noz, appuie sur « Ajouter » : le nom, la taille et le prix payé suffisent.</p><button class="btn acc" data-go="#ajout">Ajouter un premier article</button></div>';
 
   const pvMois = somme(duMois);
   const tuile = s => '<button class="tile' + ((s === 'envoyer' || s === 'poster') && par[s].length ? ' chaud' : '') + '" data-go="#liste/' + s + '">'
     + '<span class="haut"><span class="n">' + cpt(par[s].length) + '</span>' + icone(s, 30) + '</span><span class="l">' + NOMS[s] + '</span></button>';
   return relier
-    + '<div class="hero"><div class="k">Plus-value de ' + MOIS[new Date().getMonth()] + '</div>'
-    + '<div class="v' + (pvMois < 0 ? ' neg' : '') + '">' + cpt(pvMois, 'es') + '</div>'
-    + '<div class="s">' + (duMois.length ? pluriel(duMois.length, 'vente') + ' · multiple moyen ' + fois(multMoy) : 'Pas encore de vente ce mois-ci') + '</div>'
+    + '<div class="hero"><div class="k">' + (pl ? 'Gagné en ' : 'Plus-value de ') + MOIS[new Date().getMonth()] + '</div>'
+    + '<div class="v' + (pvMois < 0 ? ' neg' : '') + '">' + cpt(pvMois, pl ? 'e' : 'es') + '</div>'
+    + '<div class="s">' + (duMois.length ? pluriel(duMois.length, 'vente') + (pl ? '' : ' · multiple moyen ' + fois(multMoy)) : 'Pas encore de vente ce mois-ci') + '</div>'
     + graphique6Mois(vendus) + '</div>'
     + '<div class="grid5">' + ETAPES.map(tuile).join('')
     + '<button class="tile tous" data-go="#liste/tous"><span class="n">' + cpt(l.length) + '</span><span class="l">Tous les articles</span></button></div>'
     + (alertes.length ? '<button class="alerte" data-go="#liste/alerte">⚠<span>' + pluriel(alertes.length, 'article') + ' en ligne depuis plus de ' + JOURS_ALERTE + ' jours</span>›</button>' : '')
-    + '<div class="duo"><div class="card"><div class="k-l">Plus-value totale</div><div class="big ' + classePV(vendus.length ? somme(vendus) : null) + '" style="font-size:24px">' + cpt(somme(vendus), 'es') + '</div>'
+    + '<div class="duo"><div class="card"><div class="k-l">' + (pl ? 'Gagné en tout' : 'Plus-value totale') + '</div><div class="big ' + classePV(vendus.length ? somme(vendus) : null) + '" style="font-size:24px">' + cpt(somme(vendus), pl ? 'e' : 'es') + '</div>'
     + '<div class="sub">' + pluriel(vendus.length, 'vente') + (premier ? ' depuis le ' + jourCourt(premier) : '') + '</div></div>'
-    + '<div class="card"><div class="k-l">Argent immobilisé</div><div class="big" style="font-size:24px">' + cpt(immo, 'e') + '</div>'
-    + '<div class="sub">dans ' + pluriel(stock.length, 'article') + ' pas encore vendu' + (stock.length > 1 ? 's' : '') + '</div></div></div>'
-    + (aRecevoir ? '<div class="sub" style="text-align:center">' + euros(aRecevoir) + ' de ventes pas encore reçues sur ton porte-monnaie Vinted</div>' : '');
+    + (pl ? '<div class="card"><div class="k-l">En vente</div><div class="big" style="font-size:24px">' + cpt(par.ligne.reduce((s, a) => s + (Number(a.prixVise) || 0), 0), 'e') + '</div>'
+      + '<div class="sub">prix affichés de ' + pluriel(par.ligne.length, 'article') + ' en ligne</div></div></div>'
+    : '<div class="card"><div class="k-l">Argent immobilisé</div><div class="big" style="font-size:24px">' + cpt(immo, 'e') + '</div>'
+    + '<div class="sub">dans ' + pluriel(stock.length, 'article') + ' pas encore vendu' + (stock.length > 1 ? 's' : '') + '</div></div></div>')
+    + (aRecevoir ? '<div class="sub" style="text-align:center">' + euros(aRecevoir) + ' de ventes pas encore reçues sur ton porte-monnaie Vinted</div>' : '')
+    + (pl ? '' : '<button class="vers" data-go="#strategie">' + ICONE_STRATEGIE + '<span>Ma stratégie<small>Prix, offres, baisses : les règles à suivre</small></span>›</button>');
 }
 
 // Plus-value des 6 derniers mois, par mois de vente (le mois en cours en orange)
@@ -497,7 +521,7 @@ function defiler(zone) {
 
 // ---------- écran Liste
 function ecranListe(r) {
-  const l = actifs(), f = r.filtre;
+  const l = duCote(), f = r.filtre;
   const compte = s => l.filter(a => a.statut === s).length;
   let choix = f === 'tous' ? l : f === 'alerte' ? l.filter(enAlerte) : l.filter(a => a.statut === f);
   if (f === 'ligne' || f === 'alerte') choix.sort((a, b) => (a.poste || '9').localeCompare(b.poste || '9')); // les plus anciens en haut
@@ -511,7 +535,10 @@ function ligneArticle(a) {
   const c = calc(a);
   const det = [a.marque, a.taille].filter(Boolean).join(' · ');
   let droite;
-  if (estVendu(a)) droite = '<b>' + euros(a.prixVendu) + '</b><div><span class="gain' + (c.pv < 0 ? ' neg' : '') + '">' + euros(c.pv, true) + '</span></div>';
+  if (estVendu(a) && estPlacard(a)) droite = '<b>' + euros(a.prixVendu) + '</b><div class="sub">vendu</div>';
+  else if (estVendu(a)) droite = '<b>' + euros(a.prixVendu) + '</b><div><span class="gain' + (c.pv < 0 ? ' neg' : '') + '">' + euros(c.pv, true) + '</span></div>';
+  else if (estPlacard(a)) droite = '<b>' + euros(a.prixVise) + '</b><div class="sub">' + (vide(a.prixVise) ? 'prix à fixer' : 'affiché') + '</div>'
+    + (a.statut === 'ligne' && plancherDuJour(a) ? '<div class="sub">mini ' + euros(plancherDuJour(a).prix) + '</div>' : '');
   else droite = '<b>' + euros(a.prixPaye) + '</b><div class="sub">' + (vide(a.prixVise) ? 'payé' : 'visé ' + euros(a.prixVise)) + '</div>'
     + (a.statut === 'ligne' && plancherDuJour(a) ? '<div class="sub">plancher ' + euros(plancherDuJour(a).prix) + '</div>' : '');
   const m = (a.marque || '').trim();
@@ -526,20 +553,21 @@ function ligneArticle(a) {
 
 // ---------- écran Ajout rapide
 function ecranAjout() {
+  const pl = V.cote === 'placard';
   const recap = V.dernierAjout.length
-    ? '<div class="recap">Ajouté' + (V.dernierAjout.length > 1 ? 's' : '') + ' : ' + pluriel(V.dernierAjout.length, 'article') + ' pour ' + euros(V.dernierAjout.reduce((s, a) => s + (a.prixPaye || 0), 0)) + '. Tu peux enchaîner.</div>' : '';
+    ? '<div class="recap">Ajouté' + (V.dernierAjout.length > 1 ? 's' : '') + ' : ' + pluriel(V.dernierAjout.length, 'article') + (pl ? '' : ' pour ' + euros(V.dernierAjout.reduce((s, a) => s + (a.prixPaye || 0), 0))) + '. Tu peux enchaîner.</div>' : '';
   return recap + '<form id="f-ajout" class="card" autocomplete="off">'
-    + '<label class="f">Article<input name="nom" required placeholder="Pull col rond laine" enterkeyhint="next"></label>'
+    + '<label class="f">Article<input name="nom" required placeholder="' + (pl ? 'Combinaison de ski enfant' : 'Pull col rond laine') + '" enterkeyhint="next"></label>'
     + '<div class="f"><label class="f" for="taille-autre">Taille</label><div class="tailles">'
     + TAILLES.map(t => '<button type="button" data-taille="' + t + '" class="' + (V.taille === t ? 'on' : '') + '">' + t + '</button>').join('')
     + '<input id="taille-autre" name="tailleAutre" placeholder="Autre" value="' + (TAILLES.includes(V.taille) ? '' : esc(V.taille)) + '"></div></div>'
-    + '<label class="f">Prix payé chez Noz<div class="euro"><input name="prix" inputmode="decimal" required placeholder="8,99" enterkeyhint="done"></div></label>'
-    + '<div class="aide" id="aide-x2">Règle d’achat : le prix habituel sur Vinted doit faire au moins le double.</div>'
+    + (pl ? '' : '<label class="f">Prix payé chez Noz<div class="euro"><input name="prix" inputmode="decimal" required placeholder="8,99" enterkeyhint="done"></div></label>'
+    + '<div class="aide" id="aide-x2">Règle d’achat : le prix habituel sur Vinted doit faire au moins le double.</div>')
     + '<div id="photo-ajout"></div>'
     + '<details class="plie"><summary>+ Mesures, composition, défauts <small>(facultatif)</small></summary><div class="plie-in">' + champsInfos({}) + '</div></details>'
     + '<div class="err" id="err-ajout" hidden></div>'
     + '<button class="btn acc">Ajouter (à poster)</button></form>'
-    + '<p class="sub" style="text-align:center;margin:0">La marque et le prix visé se notent au moment de la mise en ligne.</p>';
+    + '<p class="sub" style="text-align:center;margin:0">La marque et le prix ' + (pl ? 'affiché' : 'visé') + ' se notent au moment de la mise en ligne.</p>';
 }
 function montrerPhotoAjout() {
   const z = $('#photo-ajout'); if (!z) return;
@@ -550,14 +578,14 @@ function montrerPhotoAjout() {
 function brancherAjout() {
   const f = $('#f-ajout'), prix = f.prix, aide = $('#aide-x2');
   montrerPhotoAjout();
-  prix.addEventListener('input', () => {
+  if (prix) prix.addEventListener('input', () => {
     const n = nombre(prix.value);
     aide.textContent = n > 0 ? 'Règle d’achat : le prix habituel sur Vinted doit faire au moins ' + euros(n * 2) + '.' : 'Règle d’achat : le prix habituel sur Vinted doit faire au moins le double.';
   });
   f.tailleAutre.addEventListener('input', () => { V.taille = f.tailleAutre.value.trim(); f.querySelectorAll('[data-taille]').forEach(b => b.classList.remove('on')); });
   f.addEventListener('submit', ev => {
     ev.preventDefault();
-    const n = nombre(prix.value), nom = f.nom.value.trim(), err = $('#err-ajout');
+    const n = prix ? nombre(prix.value) : 0, nom = f.nom.value.trim(), err = $('#err-ajout');
     if (!nom) { err.textContent = 'Donne un nom à l’article.'; err.hidden = false; return; }
     if (n == null || isNaN(n)) { err.textContent = 'Prix payé : un nombre, par exemple 8,99.'; err.hidden = false; return; }
     let infos;
@@ -575,7 +603,14 @@ function brancherAjout() {
 function ecranFiche(r) {
   const a = ET.articles[r.id], c = calc(a), i = ETAPES.indexOf(a.statut);
   const suivant = BOUTON[a.statut];
-  const chiffres = [
+  const pl = estPlacard(a), mini = plancherDuJour(a);
+  const chiffres = pl ? [
+    ['Prix affiché', euros(a.prixVise)],
+    ['Prix mini', mini ? euros(mini.prix) : '–'],
+    ['Prix vendu', euros(estVendu(a) ? a.prixVendu : null)],
+    ['Frais', euros(a.frais)],
+    ['Gagné', '<span class="' + classePV(c.pv) + '">' + euros(c.pv) + '</span>']
+  ] : [
     ['Prix payé', euros(a.prixPaye)],
     ['Prix visé', euros(a.prixVise) + (c.multVise ? ' <span class="sub">' + fois(c.multVise) + '</span>' : '')],
     ['Prix vendu', euros(estVendu(a) ? a.prixVendu : null)],
@@ -588,7 +623,7 @@ function ecranFiche(r) {
   // Frise : 5 pastilles reliées, l'étape en cours entourée, la date d'entrée dans chaque étape dessous
   const frise = ETAPES.map((s, k) => {
     const d = a[DATE_DE[s]];
-    return '<div class="fr' + (k <= i ? ' fait' : '') + (k === i ? ' ici' : '') + '" style="--c:' + couleur(s) + '"' + (k === i ? ' aria-current="step"' : '') + ' title="' + QUAND[DATE_DE[s]] + '">'
+    return '<div class="fr' + (k <= i ? ' fait' : '') + (k === i ? ' ici' : '') + '" style="--c:' + couleur(s) + '"' + (k === i ? ' aria-current="step"' : '') + ' title="' + quand(a, DATE_DE[s]) + '">'
       + '<span class="p">' + ICONES[s] + '</span><span class="n">' + NOMS[s] + '</span><span class="d">' + (d && k <= i ? jourCourt(d) : '') + '</span></div>';
   }).join('');
   const photo = aPhoto(a)
@@ -618,6 +653,7 @@ function trioPrix(a) {
   const p = plancherDuJour(a), paye = Number(a.prixPaye) || 0;
   const gain = p ? p.prix - paye : null;
   const t = (l, v, cl) => '<div><div class="k-l">' + l + '</div><b class="' + (cl || '') + '">' + v + '</b></div>';
+  if (estPlacard(a)) return '<div class="trio">' + t('Prix affiché', euros(a.prixVise)) + t('Prix mini', p ? euros(p.prix) : '–') + '</div>';
   return '<div class="trio">' + t('Prix affiché', euros(a.prixVise)) + t('Plancher', p ? euros(p.prix) : '–') + t('Gain mini', gain == null ? '–' : euros(gain, true), 'pos') + '</div>';
 }
 
@@ -727,23 +763,6 @@ function etapeArriere(id) {
   rendre();
 }
 
-// ---------- écran Par marque
-function ecranMarques() {
-  const l = actifs(), g = {};
-  l.forEach(a => { const m = (a.marque || '').trim() || 'Marque pas notée'; (g[m] = g[m] || []).push(a); });
-  const lignes = Object.keys(g).map(m => {
-    const v = g[m].filter(estVendu);
-    return { m, achats: g[m].length, vendus: v.length, prix: moyenne(v.map(a => a.prixVendu)), pv: moyenne(v.map(a => calc(a).pv)), mult: moyenne(v.map(a => calc(a).mult).filter(x => x != null)), jours: moyenne(v.map(a => calc(a).jours).filter(x => x != null)) };
-  }).sort((x, y) => y.vendus - x.vendus || y.achats - x.achats || x.m.localeCompare(y.m, 'fr'));
-  if (!lignes.length) return '<div class="vide">Les marques apparaissent ici une fois les articles mis en ligne.</div>';
-  const td = x => '<td>' + x + '</td>';
-  return '<div class="card" style="padding-inline:12px"><table class="tab"><thead><tr><th>Marque</th><th>Vendus</th><th>Prix de vente moyen</th><th>Plus-value moyenne</th><th>Délai moyen</th></tr></thead><tbody>'
-    + lignes.map(x => '<tr><td>' + esc(x.m) + '<div class="sub" style="font-weight:400">' + pluriel(x.achats, 'acheté') + (x.mult != null ? ' · ' + fois(x.mult) : '') + '</div></td>'
-      + td(x.vendus) + td(euros(x.prix)) + '<td class="' + classePV(x.pv) + '">' + euros(x.pv, true) + '</td>' + td(x.jours == null ? '–' : Math.round(x.jours) + ' j') + '</tr>').join('')
-    + '</tbody></table></div>'
-    + '<p class="sub" style="margin:0">Ce sont tes vrais prix de vente, pas les prix demandés sur Vinted. Délai : de la mise en ligne à la vente.</p>';
-}
-
 // ---------- écran Stratégie : toute la marche à suivre, expliquée (règles du 19/12/2026)
 // Courbe d'un article exemple (payé 9 €) : mêmes fonctions que la fiche, donc toujours cohérente avec elle
 function courbeExemple() {
@@ -829,7 +848,7 @@ function rendreFeuille() {
   if (F.type === 'poster') {
     h = '<h3>Mise en ligne sur Vinted</h3><form id="f-feuille">'
       + '<label class="f">Marque<input name="marque" list="marques" value="' + esc(a.marque) + '" placeholder="Tommy Hilfiger"></label>' + listeMarques()
-      + champPrix('prixVise', 'Prix demandé sur Vinted', vide(a.prixVise) ? prixDepart(a) : a.prixVise, 'payé ' + euros(a.prixPaye) + ', prix conseillé : plancher ÷ 0,8')
+      + champPrix('prixVise', 'Prix demandé sur Vinted', vide(a.prixVise) ? prixDepart(a) : a.prixVise, estPlacard(a) ? '' : 'payé ' + euros(a.prixPaye) + ', prix conseillé : plancher ÷ 0,8')
       + champDate('poste', 'Mis en ligne le', aujourdhui())
       + '<div class="err" id="err-f" hidden></div><button class="btn acc">C’est en ligne</button><button type="button" class="btn lien" data-fermer>Annuler</button></form>';
   } else if (F.type === 'vendu') {
@@ -844,9 +863,9 @@ function rendreFeuille() {
       + '<label class="f">Article<input name="nom" value="' + esc(a.nom) + '" required></label>'
       + '<label class="f">Marque<input name="marque" list="marques" value="' + esc(a.marque) + '"></label>' + listeMarques()
       + '<label class="f">Taille<input name="taille" value="' + esc(a.taille) + '"></label>'
-      + champPrix('prixPaye', 'Prix payé', a.prixPaye) + champPrix('prixVise', 'Prix visé', a.prixVise)
+      + champPrix('prixPaye', 'Prix payé', a.prixPaye, '0 = vêtement du placard') + champPrix('prixVise', estPlacard(a) ? 'Prix affiché' : 'Prix visé', a.prixVise)
       + (VENDUS.includes(a.statut) ? champPrix('prixVendu', 'Prix vendu', a.prixVendu) : '') + champPrix('frais', 'Frais', a.frais)
-      + ETAPES.slice(0, ETAPES.indexOf(a.statut) + 1).map(s => champDate(DATE_DE[s], QUAND[DATE_DE[s]] + ' le', a[DATE_DE[s]])).join('')
+      + ETAPES.slice(0, ETAPES.indexOf(a.statut) + 1).map(s => champDate(DATE_DE[s], quand(a, DATE_DE[s]) + ' le', a[DATE_DE[s]])).join('')
       + '<label class="f">Note<input name="note" value="' + esc(a.note) + '" placeholder="taché au col, retouché…"></label>'
       + '<div class="err" id="err-f" hidden></div><button class="btn">Enregistrer</button><button type="button" class="btn lien" data-fermer>Annuler</button></form>';
   } else if (F.type === 'infos') {
@@ -870,7 +889,7 @@ function rendreFeuille() {
     if (v == null || isNaN(v) || isNaN(fr)) { p.hidden = true; return; }
     const pv = v - (a.prixPaye || 0) - fr;
     p.hidden = false; p.className = pv >= 0 ? 'recap' : 'err';
-    p.textContent = 'Plus-value ' + euros(pv, true) + (a.prixPaye > 0 ? ' · ' + fois(v / a.prixPaye) : '');
+    p.textContent = (estPlacard(a) ? 'Gagné ' + euros(pv) : 'Plus-value ' + euros(pv, true)) + (a.prixPaye > 0 ? ' · ' + fois(v / a.prixPaye) : '');
   };
   if (F.type === 'vendu') { f.addEventListener('input', apercu); apercu(); }
   f.addEventListener('submit', ev => { ev.preventDefault(); validerFeuille(F, f); });
@@ -933,7 +952,8 @@ document.addEventListener('click', ev => {
   if (!b) return;
   if (b.matches('[data-voile]')) { if (ev.target === b) fermerFeuille(); return; }
   const d = b.dataset;
-  if (d.go) { if (d.go === '#ajout' && route().ecran !== 'ajout') V.dernierAjout = []; aller(d.go); }
+  if (d.cote) { choisirCote(d.cote); V.dernierAjout = []; if (route().ecran === 'liste') history.replaceState(null, '', '#liste/tous'); V.ecran = null; rendre(); }
+  else if (d.go) { if (d.go === '#ajout' && route().ecran !== 'ajout') V.dernierAjout = []; aller(d.go); }
   else if (d.rep) { history.replaceState(null, '', d.rep); rendre(); }
   else if (d.taille) { V.taille = V.taille === d.taille ? '' : d.taille; const f = $('#f-ajout'); f.tailleAutre.value = ''; f.querySelectorAll('[data-taille]').forEach(x => x.classList.toggle('on', x.dataset.taille === V.taille)); }
   else if (d.prendre) prendrePhoto(d.prendre);
@@ -949,7 +969,7 @@ document.addEventListener('click', ev => {
   else if (d.msgoffre) copierMessageOffre(d.msgoffre);
   else if (d.cle !== undefined) ouvrirFeuille('cle');
   else if (d.fermer !== undefined) fermerFeuille();
-  else if (b.id === 'retour') history.length > 1 ? history.back() : aller('#liste');
+  else if (b.id === 'retour') history.length > 1 ? history.back() : aller(route().ecran === 'strategie' ? '#accueil' : '#liste');
   else if (b.id === 'sync') expliquerSync();
 });
 // ouvert ou fermé : retenu pour que l'écran redessiné après un envoi au Sheet ne referme rien
