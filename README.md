@@ -27,6 +27,9 @@ Programme du PC (16/12/2026) : `outils/annonce-vinted.js` (liste, article, photo
 ## Messages à copier (version 11, en ligne depuis le 26/12/2026)
 Fiche d’un article en ligne : bloc repliable « Messages à copier » (nouveau favori, offre au favori à -12 %, contre-offre au plancher, « ton dernier prix ? » au plancher ; le message de lot est sur la page Stratégie), avec une case Prénom oubliée dès qu’on quitte la fiche. Fiche « À envoyer » : message de remerciement, ouvert d’office. Textes construits depuis l’annonce, la composition, les mesures et les défauts (messagesDe dans app.js). « node outils/annonce-vinted.js tout » lit tous les articles sans rien changer.
 
+## Titre et description au placard (version 12, en ligne depuis le 28/12/2026)
+Fiche d’un article du placard : « Coller titre et description » (ou « Modifier le titre et la description »), puis bouton Copier sur chacun. Un envoi ordinaire n’écrit pas les colonnes « pc » : le téléphone passe par l’action « annonce », déjà dans le programme du Sheet (rien à recoller). Sans réseau, le texte attend dans la file.
+
 ## En ligne depuis le 15/12/2026
 https://aurelienmoreau47.github.io/suivi-vinted/ (dépôt public aurelienmoreau47/suivi-vinted, GitHub Pages sur main). Sheet « Suivi Noz Vinted » du compte perso, programme « Suivi Noz Vinted », déploiement « Reception articles v1 » (adresse /exec dans app.js). Le lien d'installation avec la clé n'est que dans le journal Apps Script (afficherLien) et chez Aurélien.
 Mise à jour du site : modifier, changer CACHE dans sw.js, commit, git push (le compte perso est enregistré sur le PC).

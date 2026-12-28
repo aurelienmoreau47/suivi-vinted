@@ -306,6 +306,14 @@ function enregistrer(a, quoi) {
   return a;
 }
 function changer(id, ch, quoi) { return enregistrer(Object.assign({}, ET.articles[id], ch), quoi); }
+function collerAnnonce(id, titre, description) {
+  const ch = { annTitre: titre, annDescription: description, annPrete: titre || description ? aujourdhui() : '' };
+  ET.articles[id] = Object.assign({}, ET.articles[id], ch);
+  ET.file = ET.file.filter(x => !(x.annonce && x.a.id === id)); // seul le dernier texte compte
+  ET.file.push({ op: nouvelId('o'), quoi: 'annonce collée', a: { id }, annonce: ch });
+  sauver();
+  synchro();
+}
 
 let minuterie = null;
 async function synchro() {
@@ -329,10 +337,18 @@ async function synchro() {
       ET.file.push({ op: nouvelId('o'), quoi: 'photo', a: JSON.parse(JSON.stringify(b)) });
       sauver(); photosParties++;
     }
-    const envoi = ET.file.slice(0, 40);
-    const o = await appeler({ k: CLE, action: 'envoyer', ops: envoi });
+    const envoi = ET.file.filter(x => !x.annonce).slice(0, 40);
+    let o = await appeler({ k: CLE, action: 'envoyer', ops: envoi });
     const recus = new Set(o.recus || []);
     ET.file = ET.file.filter(x => !recus.has(x.op));
+    // Titre et description collés sur le téléphone : un envoi ordinaire ne les écrit pas, ils passent par « annonce »,
+    // une fois que l'article est bien dans le Sheet
+    for (const op of ET.file.filter(x => x.annonce)) {
+      if (ET.file.some(y => !y.annonce && y.a.id === op.a.id)) continue;
+      o = await appeler({ k: CLE, action: 'annonce', id: op.a.id, annonce: op.annonce });
+      ET.file = ET.file.filter(x => x.op !== op.op);
+      sauver();
+    }
     // Le Sheet fait foi, sauf pour les articles qui ont encore un changement à envoyer
     const attente = new Set(ET.file.map(x => x.a.id));
     const neuf = {};
@@ -701,7 +717,7 @@ function ecranFiche(r) {
   // À poster : les deux blocs de l'annonce passent avant le bouton « Je l'ai mis en ligne » ; ensuite ils descendent en bas
   const aPoster = a.statut === 'poster', enLigne = a.statut === 'ligne';
   const blocs = aPoster ? blocInfos(a) + blocAnnonce(a)
-    : (a.annTitre ? blocAnnonce(a) : '') + (a.mesures || a.composition || a.defauts ? blocInfos(a) : '');
+    : (pl || a.annTitre ? blocAnnonce(a) : '') + (a.mesures || a.composition || a.defauts ? blocInfos(a) : '');
   return photo + '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px">'
     + '<div>' + (enLigne ? '<span class="pill" style="background:' + couleur('ligne') + '">En ligne · jour ' + (c.enLigne || 0) + '</span>' : pill(a.statut)) + '</div><div class="sub">' + esc([a.marque, a.taille].filter(Boolean).join(' · ') || 'Marque à noter') + '</div></div>'
     + (enLigne ? trioPrix(a) + frisePrix(a) : '<div class="frise">' + frise + '</div>')
@@ -780,7 +796,10 @@ function blocInfos(a) {
 // Bloc « Annonce Vinted » : rempli depuis le PC, un bouton Copier par champ, dans l'ordre du formulaire Vinted
 const valeurAnnonce = (a, k) => k === 'prixVise' ? (vide(a.prixVise) ? '' : String(a.prixVise).replace('.', ',')) : String(a[k] || '');
 function blocAnnonce(a) {
-  if (!a.annTitre) return '<div class="card"><span class="k-l">Annonce Vinted</span><p class="sub" style="margin:4px 0 0">Pas encore préparée. Une fois les mesures remplies, lance la préparation sur le PC : le titre, la description et les catégories arriveront ici.</p></div>';
+  const pl = estPlacard(a);
+  const bouton = txt => '<button type="button" class="btn lien" data-texte="' + esc(a.id) + '">' + txt + '</button>';
+  if (pl && !a.annTitre && !a.annDescription) return '<div class="card"><span class="k-l">Annonce Vinted</span><p class="sub" style="margin:4px 0 8px">Colle ici le titre et la description de cet article, pour les garder avec sa fiche.</p><button type="button" class="btn sec" data-texte="' + esc(a.id) + '">Coller titre et description</button></div>';
+  if (!pl && !a.annTitre) return '<div class="card"><span class="k-l">Annonce Vinted</span><p class="sub" style="margin:4px 0 0">Pas encore préparée. Une fois les mesures remplies, lance la préparation sur le PC : le titre, la description et les catégories arriveront ici.</p></div>';
   const lignes = CHAMPS_ANNONCE.map(([k, l, copiable]) => {
     const v = valeurAnnonce(a, k);
     if (!v) return '';
@@ -788,7 +807,7 @@ function blocAnnonce(a) {
     return '<div class="cp"><div class="cp-g"><span class="cp-l">' + l + (copiable ? '' : ' <small>à choisir</small>') + '</span><div class="cp-v' + (k === 'annDescription' ? ' long' : '') + '">' + (k === 'prixVise' ? euros(a.prixVise) : esc(v)) + '</div></div>'
       + (copiable ? '<button type="button" class="cop' + (fait ? ' fait' : '') + '" data-copier="' + k + '" data-id="' + esc(a.id) + '">' + (fait ? 'Copié ✓' : 'Copier') + '</button>' : '') + '</div>';
   }).join('');
-  return repli(a, 'annonce', 'Annonce Vinted', a.annPrete ? 'préparée le ' + jourCourt(a.annPrete) : '', lignes);
+  return repli(a, 'annonce', 'Annonce Vinted', a.annPrete ? 'préparée le ' + jourCourt(a.annPrete) : '', lignes + (pl ? bouton('Modifier le titre et la description') : ''));
 }
 // Copie dans le presse-papiers, avec une solution de secours pour les vieux navigateurs
 async function copier(t) {
@@ -936,6 +955,11 @@ function rendreFeuille() {
     h = '<h3>Pour l’annonce</h3><form id="f-feuille" autocomplete="off">'
       + champsInfos(a)
       + '<div class="err" id="err-f" hidden></div><button class="btn acc">Enregistrer</button><button type="button" class="btn lien" data-fermer>Annuler</button></form>';
+  } else if (F.type === 'texte') {
+    h = '<h3>Titre et description</h3><form id="f-feuille" autocomplete="off">'
+      + '<label class="f">Titre <small>appui long dans la case, puis Coller</small><input name="titre" value="' + esc(a.annTitre) + '"></label>'
+      + '<label class="f">Description<textarea name="description" rows="9">' + esc(a.annDescription) + '</textarea></label>'
+      + '<button class="btn acc">Enregistrer</button><button type="button" class="btn lien" data-fermer>Annuler</button></form>';
   } else if (F.type === 'cle') {
     h = '<h3>Relier l’appli à ton Google Sheet</h3><form id="f-feuille" autocomplete="off">'
       + '<label class="f">Lien d’installation <small>appui long dans le champ, puis Coller</small><input name="lien" placeholder="https://…?k=…"></label>'
@@ -981,6 +1005,11 @@ function validerFeuille(F, f) {
       toast('Vendu ✓ Pense à envoyer le colis');
     } else if (F.type === 'infos') {
       changer(a.id, lireInfos(f), 'infos annonce');
+      toast('Enregistré ✓');
+    } else if (F.type === 'texte') {
+      collerAnnonce(a.id, f.titre.value.trim(), f.description.value.trim());
+      V.repli[a.id + '/annonce'] = true;
+      delete V.copies[a.id + '/annTitre']; delete V.copies[a.id + '/annDescription'];
       toast('Enregistré ✓');
     } else if (F.type === 'modif') {
       const ch = { nom: f.nom.value.trim() || a.nom, marque: f.marque.value.trim(), taille: f.taille.value.trim(), note: f.note.value.trim(), prixPaye: prix('prixPaye', true), prixVise: prix('prixVise'), prixVendu: prix('prixVendu'), frais: prix('frais') };
@@ -1028,6 +1057,7 @@ document.addEventListener('click', ev => {
   else if (d.suppr) ouvrirFeuille('suppr', d.suppr);
   else if (d.infos) ouvrirFeuille('infos', d.infos);
   else if (d.copier) copierChamp(b);
+  else if (d.texte) ouvrirFeuille('texte', d.texte);
   else if (d.fait) faireEtape(d.fait);
   else if (d.defait) defaireEtape(d.defait);
   else if (d.lot !== undefined) copier(MESSAGE_LOT).then(ok => toast(ok ? 'Message copié ✓' : 'Copie impossible : appui long sur le texte', 2500));
