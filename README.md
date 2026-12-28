@@ -30,6 +30,9 @@ Fiche d’un article en ligne : bloc repliable « Messages à copier » (nouveau
 ## Titre et description au placard (version 12, en ligne depuis le 28/12/2026)
 Fiche d’un article du placard : « Coller titre et description » (ou « Modifier le titre et la description »), puis bouton Copier sur chacun. Un envoi ordinaire n’écrit pas les colonnes « pc » : le téléphone passe par l’action « annonce », déjà dans le programme du Sheet (rien à recoller). Sans réseau, le texte attend dans la file.
 
+## Textes qui ont vendu (version 13, 28/12/2026)
+Contre-offre : texte utilisé pour le Paul et l’Ellsworth (2 ventes sur 2). Offre au favori : texte des 3 ventes, avec un détail de la pièce pris dans les puces de l’annonce. `annArgument` n’entre plus dans la contre-offre. Ne changer ces deux textes qu’après un bilan écrit dans `jarvis-starter-kit/context/projet-noz-vinted/bilan-messages.md`.
+
 ## En ligne depuis le 15/12/2026
 https://aurelienmoreau47.github.io/suivi-vinted/ (dépôt public aurelienmoreau47/suivi-vinted, GitHub Pages sur main). Sheet « Suivi Noz Vinted » du compte perso, programme « Suivi Noz Vinted », déploiement « Reception articles v1 » (adresse /exec dans app.js). Le lien d'installation avec la clé n'est que dans le journal Apps Script (afficherLien) et chez Aurélien.
 Mise à jour du site : modifier, changer CACHE dans sw.js, commit, git push (le compte perso est enregistré sur le PC).

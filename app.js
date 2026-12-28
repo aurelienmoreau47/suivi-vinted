@@ -209,15 +209,12 @@ function defaireEtape(spec) {
   toast('Étape remise à faire. Si le prix a changé, corrige-le avec « Modifier ».', 3500);
   rendre();
 }
-// Message de contre-offre : l'argument de prix est préparé avec l'annonce (qualité, prix neuf, état), le plancher du jour est ajouté
+// Réponse à une offre trop basse : texte qui a fait vendre le Paul et l'Ellsworth (26/12/2026), ne pas le reformuler sans nouveau bilan
 function messageContreOffre(a, prix) {
-  let arg = String(a.annArgument || '').trim();
-  if (!arg) {
-    const m = (a.marque || '').trim(), compo = (a.composition || '').trim().toLowerCase().replace(/(\d)\s*%/g, '$1 %'), etat = (a.annEtat || '').trim().toLowerCase();
-    const bout = [m ? 'de la marque ' + m : '', compo ? 'en ' + compo : '', etat ? etat : ''].filter(Boolean);
-    arg = bout.length ? 'Cet article est ' + bout.join(', ') + '.' : '';
-  }
-  return 'Bonjour, merci pour ton offre ! ' + (arg ? arg + ' ' : '') + 'Le mieux que je puisse faire est ' + euros(prix) + '. Belle journée !';
+  const p = piece(a), etat = etatDit(a), compo = sansPoint(a.composition).toLowerCase().replace(/(\d)\s*%/g, '$1 %');
+  const faits = [etat, compo ? 'en ' + compo : ''].filter(Boolean).join(', ');
+  const argument = faits ? (p.f ? 'elle' : 'il') + ' est ' + faits + ', et c’est mon meilleur prix' : 'c’est mon meilleur prix';
+  return 'Bonjour, j’ai bien vu ton offre. Je t’ai fait une contre-offre à ' + euros(prix) + ' : ' + argument + '. Si ça te va, je l’envoie rapidement.';
 }
 // ---------- messages à copier dans Vinted, remplis avec ce que l'appli sait de l'article (textes validés le 26/12/2026)
 const PIECES = { pull: 'm', sweat: 'm', polo: 'm', gilet: 'm', cardigan: 'm', pantalon: 'm', jean: 'm', manteau: 'm', blouson: 'm',
@@ -245,6 +242,13 @@ function phrasePiece(a) {
   const tete = sansPoint(ligne.split(/,?\s+(?:neuf|neuve)(?![a-zà-ÿ])/i)[0]);
   return (p.f ? 'une ' : 'un ') + (tete ? debutMin(tete) : [p.nom, a.marque].filter(Boolean).join(' '));
 }
+// Un détail de la pièce (col, logo, coupe), pris dans les puces de l'annonce : l'offre qui a vendu en citait un
+function detailPiece(a) {
+  const compo = sansPoint(a.composition).toLowerCase();
+  const puce = String(a.annDescription || '').split('\n').filter(l => /^\s*-\s/.test(l)).map(l => sansPoint(l.replace(/^\s*-\s+/, '')))
+    .find(l => !/^(taille|mesures|composition|\d+\s*%)|visible|t[aâ]che|effiloch|défaut/i.test(l) && l.toLowerCase() !== compo);
+  return puce ? debutMin(puce.split(', ').slice(0, 2).join(', ')) : '';
+}
 const aNoter = a => sansPoint(a.defauts) ? ' À noter : ' + debutMin(sansPoint(a.defauts)) + '.' : '';
 function messagesDe(a) {
   if (a.statut === 'envoyer') return [['vente', 'Après la vente', 'Bonjour, merci pour ton achat ! Je prépare ton colis et je le dépose dès que possible. Bonne journée !']];
@@ -253,7 +257,7 @@ function messagesDe(a) {
   const m = lireMesures(a.mesures), mes = [['aisselles', m.aisselles], ['longueur', m.longueur]].filter(x => x[1]).map(x => x[0] + ' ' + x[1] + ' cm').join(', ');
   const faits = [etat, compo ? 'en ' + compo : '', a.taille ? (etat || compo ? '' : 'en ') + 'taille ' + a.taille + (mes ? ' (' + mes + ')' : '') : ''].filter(Boolean).join(', ');
   const phrase = phrasePiece(a);
-  const suite = [compo ? (/ en /.test(phrase) ? compo : 'en ' + compo) : '', etat].filter(Boolean).join(', ');
+  const suite = [compo ? (/ en /.test(phrase) ? compo : 'en ' + compo) : '', detailPiece(a), etat].filter(Boolean).join(', ');
   const court = [etat, compo ? 'en ' + compo : ''].filter(Boolean).join(', ');
   const l = [
     ['info', 'Nouveau favori', 'Bonjour, merci pour le favori ! ' + (faits ? debutMaj(p.ce) + ' ' + p.nom + ' est ' + faits + '.' : '') + aNoter(a) + ' Si tu as une question, je te réponds vite. Bonne continuation !']
@@ -262,7 +266,7 @@ function messagesDe(a) {
   const mini = plancherDuJour(a);
   if (mini) {
     const bas = euros(Math.min(mini.prix, Number(a.prixVise) || mini.prix)); // jamais au-dessus du prix affiché
-    l.push(['contre', 'Offre trop basse · ' + bas, messageContreOffre(a, mini.prix), 'Une offre à ' + bas + ' ou plus : accepte. En dessous, réponds avec ceci.']);
+    l.push(['contre', 'Offre trop basse · ' + bas, messageContreOffre(a, Math.min(mini.prix, Number(a.prixVise) || mini.prix)), 'Une offre à ' + bas + ' ou plus : accepte. En dessous, fais une contre-offre à ' + bas + ' puis envoie ceci.']);
     l.push(['dernier', '« Ton dernier prix ? » · ' + bas, 'Bonjour, je peux te ' + (p.f ? 'la' : 'le') + ' faire à ' + bas + '.' + (court ? ' ' + (p.f ? 'Elle' : 'Il') + ' est ' + court + '.' : '') + ' Bonne continuation !']);
   }
   return l;
@@ -901,7 +905,7 @@ function ecranStrategie() {
       '<ul class="menu"><li><b>A. Baisser jusqu’à ×1,3</b> : l’article a des vues et des favoris</li><li><b>B. Republier</b> : 0 à 2 favoris, une seule fois, nouvelles photos et nouveau titre</li><li><b>C. Faire un lot</b> : quelqu’un achète déjà un autre de tes pulls</li><li><b>D. Boost payant</b> : beaucoup de favoris et au moins 8 € de marge, test sur un seul article</li><li><b>E. Leboncoin</b> : plus de 3 semaines sans vente après A</li><li><b>F. Garder ou donner</b> : gain sous 4 € même au plancher</li></ul>')
     + r('💬', 'Quand je reçois une offre', 'au plancher ou au-dessus, j’accepte. En dessous, je contre-propose le plancher.',
       'Le plancher est déjà ton gain minimum : inutile de grappiller 1 à 3 €. Sous le plancher, même une offre très basse mérite une contre-offre, car certains acheteurs testent avant d’accepter.',
-      'réponds sous 24 h (matin et soir). Le message de contre-offre explique le prix : qualité, prix neuf, état. Il se copie depuis la fiche de l’article, dans « Messages à copier ».')
+      'réponds sous 24 h (matin et soir). Le message de contre-offre explique le prix : état et matière. Il se copie depuis la fiche de l’article, dans « Messages à copier ».')
     + r('📸', 'Publier et republier', 'Claude prépare l’annonce, tu publies toi-même. Republier, une seule fois.',
       'Les conditions Vinted interdisent les outils externes et recréer plusieurs fois la même annonce. Republier fait aussi perdre les favoris et les vues.',
       'republier seulement entre J7 et J10, avec 0 à 2 favoris : supprimer l’ancienne annonce, nouvelles photos, nouveau titre et nouvelle description.')
